@@ -169,3 +169,68 @@ export const sweep = async () => {
   const result = await runSweep();
   console.log(`CaseClock sweep: ${JSON.stringify(result)}`);
 };
+
+// ---------------------------------------------------------------------------
+// Rovo / MCP actions. Inputs arrive as properties of the payload.
+// Jira permissions are enforced for the calling user's accountId, which comes from
+// the invocation context (never from the AI-supplied inputs).
+// ---------------------------------------------------------------------------
+function callerAccountId(payload, context) {
+  const id = context?.principal?.accountId || payload?.context?.accountId || context?.accountId;
+  if (!id) {
+    console.error(`No caller accountId. payload keys: ${Object.keys(payload || {})}; context keys: ${Object.keys(context || {})}`);
+    throw new Error('Could not identify the user calling this action');
+  }
+  return id;
+}
+
+export async function listAtRiskCases(payload, context) {
+  const accountId = callerAccountId(payload, context);
+  const minRisk = String(payload?.minRisk || 'amber').toLowerCase();
+  const allowed = minRisk === 'red' ? ['red'] : minRisk === 'green' ? ['red', 'amber', 'green'] : ['red', 'amber'];
+  const rows = (await buildCaseRows(accountId)).filter((r) => allowed.includes(r.risk));
+  return {
+    today: todayIso(),
+    count: rows.length,
+    cases: rows.map((r) => ({
+      issueKey: r.key,
+      client: r.summary,
+      route: r.routeName,
+      risk: r.risk.toUpperCase(),
+      nextDeadline: r.nextDeadline ? `${r.nextDeadline.message}` : null,
+      problems: r.problems.map((p) => `[${p.severity.toUpperCase()}] ${p.message}`),
+      caseworker: r.assignee?.name || 'Unassigned',
+    })),
+  };
+}
+
+export async function getCaseStatus(payload, context) {
+  const issue = await issueByKey(String(payload.issueKey || '').trim().toUpperCase(), callerAccountId(payload, context));
+  const data = await getCase(issue.id);
+  if (!data) return { issueKey: issue.key, message: 'CaseClock has not been set up on this case yet.' };
+  const ev = evaluateCase(data);
+  return {
+    issueKey: issue.key,
+    client: issue.summary,
+    route: ROUTES[data.route],
+    risk: ev.risk.toUpperCase(),
+    problems: ev.findings.filter((f) => f.severity !== 'info').map((f) => `[${f.severity.toUpperCase()}] ${f.message}`),
+    deadlines: ev.deadlines.map((d) => d.message),
+    missingDocuments: ev.missingDocuments,
+    awaitingVerification: ev.unverifiedDocuments,
+    awaitingClientSince: data.awaitingClientSince || null,
+    note: 'Deadlines are calculated by CaseClock rules; legal judgement remains with the caseworker.',
+  };
+}
+
+export async function logClientChaser(payload, context) {
+  const accountId = callerAccountId(payload, context);
+  const issue = await issueByKey(String(payload.issueKey || '').trim().toUpperCase(), accountId);
+  if (!(await canEdit(accountId, issue.id))) return { ok: false, message: 'You do not have permission to edit this case.' };
+  const data = await getCase(issue.id);
+  if (!data) return { ok: false, message: 'CaseClock has not been set up on this case yet.' };
+  const message = String(payload.message || '').slice(0, 4000);
+  await addComment(issue.id, 'Client chaser sent (logged via CaseClock Case Clerk)', message ? [message] : []);
+  if (!data.awaitingClientSince) await saveCase(issue.id, { ...data, awaitingClientSince: todayIso() });
+  return { ok: true, issueKey: issue.key, message: 'Chaser logged on the case and client reply clock started.' };
+}
