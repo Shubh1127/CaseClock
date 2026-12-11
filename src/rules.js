@@ -237,4 +237,38 @@ export const RULES = [
       return c.salaryVerified ? null : amber('Salary and occupation code need professional verification');
     },
   },
+
+  // ----- Partner -----
+  {
+    id: 'PARTNER_UNMARRIED_2_YEARS', routes: ['PARTNER'], type: 'Eligibility',
+    title: 'Unmarried partners: relationship similar to marriage for at least 2 years',
+    source: SRC.FM, effectiveFrom: '2024-04-11',
+    check(c, { appDate }) {
+      if (c.relationshipType !== 'UNMARRIED') return null;
+      if (!c.relationshipStart) return amber('Relationship start date not recorded');
+      const twoYears = addMonths(c.relationshipStart, 24);
+      return appDate < twoYears ? red(`Relationship reaches 2 years on ${twoYears}, after the application date`) : null;
+    },
+  },
+  {
+    id: 'PARTNER_FIANCE_6_MONTHS', routes: ['PARTNER'], type: 'Deadline',
+    title: 'Fiancé(e): marry or form a civil partnership within 6 months of arrival',
+    source: SRC.FM, effectiveFrom: '2024-04-11',
+    check(c, { today }) {
+      if (c.relationshipType !== 'FIANCE' || !c.arrivalDate) return null;
+      if (c.marriedOn) return info(`Married on ${c.marriedOn}`);
+      return byDate(today, addMonths(c.arrivalDate, 6), 'Marriage deadline (6 months from arrival)', c.plannedMarriageDate);
+    },
+  },
+  {
+    id: 'PARTNER_FINANCIAL', routes: ['PARTNER'], type: 'Human judgement',
+    title: `Financial requirement: standard ${money(CONFIG.partnerMinIncome)}; exceptions and pre-11 April 2024 transitional rules exist`,
+    source: SRC.PARTNER, effectiveFrom: '2024-04-11',
+    check(c) {
+      if (c.financialExceptionApplies) return info('Financial exception / transitional provision applies (caseworker confirmed)');
+      if (c.income == null) return amber('Financial evidence incomplete: income not recorded');
+      if (c.income < CONFIG.partnerMinIncome) return red(`Income ${money(c.income)} is below ${money(CONFIG.partnerMinIncome)} and no exception is recorded`);
+      return null;
+    },
+  },
 ];
