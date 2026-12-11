@@ -375,3 +375,42 @@ export function checklist(c) {
     .filter((d) => !d.when || d.when(c))
     .map((d) => ({ id: d.id, label: d.label, critical: !!d.critical, status: c.docs?.[d.id] || 'missing' }));
 }
+
+// ---------------------------------------------------------------------------
+// The one function everything else calls.
+// ---------------------------------------------------------------------------
+const RANK = { red: 2, amber: 1, info: 0 };
+
+export function evaluateCase(c, today = todayIso()) {
+  const ctx = { today, appDate: c.submittedOn || c.plannedApplicationDate || today };
+  const findings = [];
+
+  for (const rule of RULES) {
+    if (!rule.routes.includes(c.route)) continue;
+    for (const f of [].concat(rule.check(c, ctx) || [])) findings.push({ ...f, ruleId: rule.id, source: rule.source });
+  }
+
+  const docs = checklist(c);
+  for (const d of docs) {
+    if (d.status === 'missing') {
+      findings.push({ severity: d.critical ? 'red' : 'amber', message: `Missing: ${d.label}`, ruleId: `DOC_${d.id}`, document: true });
+    }
+  }
+
+  findings.sort((a, b) => RANK[b.severity] - RANK[a.severity]);
+  const reds = findings.filter((f) => f.severity === 'red').length;
+  const ambers = findings.filter((f) => f.severity === 'amber').length;
+  const deadlines = findings.filter((f) => f.due).sort((a, b) => (a.due < b.due ? -1 : 1));
+
+  return {
+    risk: reds ? 'red' : ambers ? 'amber' : 'green',
+    score: Math.min(100, reds * 30 + ambers * 10), // 0 = all clear, 100 = critical; used for sorting
+    findings,
+    deadlines,
+    // Next real deadline still ahead (earliest-application dates are not deadlines)
+    nextDeadline: deadlines.find((d) => !d.earliest && d.due >= today) || null,
+    documents: docs,
+    missingDocuments: docs.filter((d) => d.status === 'missing').map((d) => d.label),
+    unverifiedDocuments: docs.filter((d) => d.status === 'received').map((d) => d.label),
+  };
+}
