@@ -105,3 +105,60 @@ export async function issueByKey(issueKey, accountId) {
   if (!(await canView(accountId, issue.id))) throw new Error(`Issue ${issueKey} not found`);
   return { id: issue.id, key: issue.key, summary: issue.fields.summary };
 }
+
+/** Add a comment (bold heading + bullet list), as the app. */
+export async function addComment(issueId, heading, lines = []) {
+  const content = [{ type: 'paragraph', content: [{ type: 'text', text: heading, marks: [{ type: 'strong' }] }] }];
+  if (lines.length) {
+    content.push({
+      type: 'bulletList',
+      content: lines.map((text) => ({ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] })),
+    });
+  }
+  await jira(route`/rest/api/3/issue/${issueId}/comment`, {
+    method: 'POST',
+    body: JSON.stringify({ body: { type: 'doc', version: 1, content } }),
+  });
+}
+
+// ----------------------------- Demo project ------------------------------
+const DEMO_KEY = 'CCDEMO';
+
+/** Find the demo project or create it, led by the (admin) user who asked. */
+export async function ensureDemoProject(accountId) {
+  const search = await jira(route`/rest/api/3/project/search?keys=${DEMO_KEY}`);
+  if (search.values?.length) return search.values[0].key;
+  await jira(route`/rest/api/3/project`, {
+    method: 'POST',
+    body: JSON.stringify({
+      key: DEMO_KEY,
+      name: 'CaseClock Demo',
+      projectTypeKey: 'business',
+      projectTemplateKey: 'com.atlassian.jira-core-project-templates:jira-core-simplified-task-tracking',
+      leadAccountId: accountId,
+      description: 'Fictional immigration cases created by CaseClock for demonstration.',
+    }),
+  });
+  return DEMO_KEY;
+}
+
+/** Create issues in bulk; returns [{ id, key }] in the same order as the input. */
+export async function createIssues(projectKey, accountId, items) {
+  const types = await jira(route`/rest/api/3/issue/createmeta/${projectKey}/issuetypes`);
+  const list = types.issueTypes || types.values || [];
+  const type = list.find((t) => t.name === 'Task' && !t.subtask) || list.find((t) => !t.subtask);
+
+  const issueUpdates = items.map((it) => ({
+    fields: {
+      project: { key: projectKey },
+      issuetype: { id: type.id },
+      summary: it.summary,
+      labels: ['caseclock-demo'],
+      assignee: { accountId },
+      description: { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: it.story }] }] },
+    },
+  }));
+  const result = await jira(route`/rest/api/3/issue/bulk`, { method: 'POST', body: JSON.stringify({ issueUpdates }) });
+  if (result.errors?.length) throw new Error(`Could not create demo issues: ${JSON.stringify(result.errors[0])}`);
+  return result.issues.map((i) => ({ id: i.id, key: i.key }));
+}
