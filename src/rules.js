@@ -271,4 +271,58 @@ export const RULES = [
       return null;
     },
   },
+
+  // ----- Student -----
+  {
+    id: 'STUDENT_EARLIEST', routes: ['STUDENT'], type: 'Deadline',
+    title: 'Earliest application: 6 months before course start (outside UK), 3 months (inside UK)',
+    source: SRC.STUDENT, effectiveFrom: '2025-07-22',
+    check(c) {
+      if (!c.courseStart) return amber('Course start date not recorded');
+      const months = c.insideUk ? 3 : 6;
+      return notBefore(c, addMonths(c.courseStart, -months), `Earliest application (${months} months before course start)`);
+    },
+  },
+  {
+    id: 'STUDENT_FUNDS', routes: ['STUDENT'], type: 'Eligibility',
+    title: `Funds: unpaid tuition on the CAS + living costs (${money(CONFIG.studentLivingMonthly.LONDON)}/month London, ${money(CONFIG.studentLivingMonthly.OUTSIDE_LONDON)} elsewhere) for up to ${CONFIG.studentMaxLivingMonths} months`,
+    source: SRC.STUDENT_MONEY, effectiveFrom: CONFIG.version,
+    check(c) {
+      if (c.fundsHeld == null) return amber('Funds held not recorded');
+      const monthly = c.studyInLondon ? CONFIG.studentLivingMonthly.LONDON : CONFIG.studentLivingMonthly.OUTSIDE_LONDON;
+      const months = Math.min(c.courseMonths || CONFIG.studentMaxLivingMonths, CONFIG.studentMaxLivingMonths);
+      const required = (c.tuitionUnpaid || 0) + monthly * months;
+      return c.fundsHeld < required
+        ? red(`Funds ${money(c.fundsHeld)} are below the ${money(required)} required (tuition ${money(c.tuitionUnpaid || 0)} + ${months} × ${money(monthly)})`)
+        : null;
+    },
+  },
+  {
+    id: 'STUDENT_28_DAYS', routes: ['STUDENT'], type: 'Evidence validity',
+    title: 'Money held for 28 consecutive days, ending on the closing balance date',
+    source: SRC.STUDENT_MONEY, effectiveFrom: CONFIG.version,
+    check(c) {
+      if (!c.fundsHeldFrom || !c.bankStatementDate) return null;
+      const held = daysBetween(c.fundsHeldFrom, c.bankStatementDate) + 1; // inclusive count
+      return held < 28 ? red(`Funds held for ${held} consecutive days; 28 required (from ${addDays(c.bankStatementDate, -27)})`) : null;
+    },
+  },
+  {
+    id: 'STUDENT_BANK_31_DAYS', routes: ['STUDENT'], type: 'Evidence validity',
+    title: 'Financial evidence dated no more than 31 days before application',
+    source: SRC.STUDENT_MONEY, effectiveFrom: CONFIG.version,
+    check(c, { today }) {
+      if (!c.bankStatementDate) return null;
+      return applyBy(c, today, addDays(c.bankStatementDate, 31), 'Bank evidence 31-day limit');
+    },
+  },
+  {
+    id: 'STUDENT_LOAN_6_MONTHS', routes: ['STUDENT'], type: 'Evidence validity',
+    title: 'Student loan letter no more than 6 months old',
+    source: SRC.STUDENT_MONEY, effectiveFrom: CONFIG.version,
+    check(c, { today }) {
+      if (!c.studentLoanLetterDate) return null;
+      return applyBy(c, today, addMonths(c.studentLoanLetterDate, 6), 'Student loan letter 6-month limit');
+    },
+  },
 ];
