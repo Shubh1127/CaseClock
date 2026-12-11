@@ -46,3 +46,33 @@ export const ROUTES = {
   PARTNER: 'Family: Spouse / Partner',
   STUDENT: 'Student',
 };
+
+// ---------------------------------------------------------------------------
+// Date helpers (UTC, so results never shift with the server's time zone)
+// ---------------------------------------------------------------------------
+const DAY_MS = 86400000;
+const toDate = (s) => new Date(`${s}T00:00:00Z`);
+const iso = (d) => d.toISOString().slice(0, 10);
+
+export const todayIso = () => iso(new Date());
+export const addDays = (s, n) => iso(new Date(toDate(s).getTime() + n * DAY_MS));
+export const daysBetween = (from, to) => Math.round((toDate(to) - toDate(from)) / DAY_MS);
+
+/** Calendar-month arithmetic; 31 Jan + 1 month = 28/29 Feb (clamped, never overflows). */
+export function addMonths(s, n) {
+  const d = toDate(s);
+  const day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + n);
+  const lastDay = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  d.setUTCDate(Math.min(day, lastDay));
+  return iso(d);
+}
+
+export function ageOn(dob, on) {
+  const [y, m, d] = dob.split('-').map(Number);
+  const [Y, M, D] = on.split('-').map(Number);
+  return Y - y - (M < m || (M === m && D < d) ? 1 : 0);
+}
+
+const money = (n) => `£${Number(n).toLocaleString('en-GB')}`;
