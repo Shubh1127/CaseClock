@@ -68,3 +68,96 @@ async function buildCaseRows(accountId) {
 
 const addDaysIso = (s, n) => new Date(Date.parse(`${s}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const daysSince = (s, today) => Math.round((Date.parse(today) - Date.parse(s)) / 86400000);
+
+/** The daily check. Comments only when a case's risk level changes, so nobody gets spammed. */
+async function runSweep() {
+  const today = todayIso();
+  const cases = await listCases();
+  let commented = 0;
+  for (const c of cases) {
+    try {
+      const ev = evaluateCase(c, today);
+      if (ev.risk === c.lastRisk) continue;
+      if (ev.risk !== 'green' || c.lastRisk) {
+        const label = { red: '🔴 RED', amber: '🟠 AMBER', green: '🟢 GREEN' }[ev.risk];
+        const lines = ev.findings.filter((f) => f.severity !== 'info').slice(0, 8).map((f) => f.message);
+        await addComment(c.issueId, `CaseClock daily check (${today}): case is now ${label}`, lines);
+        commented++;
+      }
+      const { issueId, ...data } = c;
+      await saveCase(issueId, { ...data, lastRisk: ev.risk, lastCheckedOn: today });
+    } catch (e) {
+      // One broken case (e.g. deleted issue) must not stop the sweep for everyone else.
+      console.error(`Sweep failed for issue ${c.issueId}: ${e.message}`);
+    }
+  }
+  return { checked: cases.length, commented };
+}
+
+// ---------------------------------------------------------------------------
+// UI resolver (case panel + Command Centre)
+// ---------------------------------------------------------------------------
+const resolver = new Resolver();
+
+resolver.define('getCaseView', async ({ context }) => {
+  const issueId = context.extension.issue.id;
+  const data = await getCase(issueId);
+  return {
+    routes: ROUTES,
+    case: data || null,
+    evaluation: data ? evaluateCase(data) : null,
+    documentsByRoute: Object.fromEntries(Object.entries(DOCUMENTS).map(([r, docs]) => [r, docs.map((d) => ({ id: d.id, label: d.label }))])),
+    canEdit: await canEdit(context.accountId, issueId),
+  };
+});
+
+resolver.define('saveCase', async ({ payload, context }) => {
+  const issueId = context.extension.issue.id;
+  if (!(await canEdit(context.accountId, issueId))) throw new Error('You do not have permission to edit this case');
+  const existing = (await getCase(issueId)) || {};
+  const clean = sanitizeCase(payload.data);
+  await saveCase(issueId, { ...clean, lastRisk: existing.lastRisk, lastCheckedOn: existing.lastCheckedOn });
+  return { case: clean, evaluation: evaluateCase(clean) };
+});
+
+resolver.define('getDashboard', async ({ context }) => {
+  const rows = await buildCaseRows(context.accountId);
+  return {
+    rows,
+    demoLoaded: !!(await getSetting('demo')),
+    totals: {
+      cases: rows.length,
+      red: rows.filter((r) => r.risk === 'red').length,
+      amber: rows.filter((r) => r.risk === 'amber').length,
+      green: rows.filter((r) => r.risk === 'green').length,
+      dueIn7Days: rows.filter((r) => r.dueIn7Days.length).length,
+      missingEvidence: rows.filter((r) => r.missingDocuments.length).length,
+      awaitingClient: rows.filter((r) => r.awaitingClientDays >= CONFIG.clientChaseAmberDays).length,
+    },
+  };
+});
+
+resolver.define('getRules', () => ({
+  config: CONFIG,
+  routes: ROUTES,
+  rules: RULES.map(({ check, ...meta }) => meta),
+}));
+
+resolver.define('seedDemo', async ({ context }) => {
+  const existing = await getSetting('demo');
+  if (existing) return existing;
+  if (!(await isJiraAdmin(context.accountId))) throw new Error('Only a Jira administrator can load the demo cases');
+  const today = todayIso();
+  const demos = demoCases(today);
+  const projectKey = await ensureDemoProject(context.accountId);
+  const created = await createIssues(projectKey, context.accountId, demos);
+  for (let i = 0; i < created.length; i++) await saveCase(created[i].id, demos[i].case);
+  const info = { projectKey, created: created.length, on: today };
+  await setSetting('demo', info);
+  await runSweep(); // first check comments on the red/amber demo cases straight away
+  return info;
+});
+
+resolver.define('runSweepNow', () => runSweep());
+
+export const handler = resolver.getDefinitions();
