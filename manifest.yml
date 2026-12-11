@@ -1,0 +1,146 @@
+modules:
+  # ---- Screens -------------------------------------------------------------
+  jira:globalPage:
+    - key: command-centre
+      resource: ui/command-centre
+      resolver:
+        function: resolver
+      render: native
+      title: CaseClock Command Centre
+  jira:issuePanel:
+    - key: case-panel
+      resource: ui/case-panel
+      resolver:
+        function: resolver
+      render: native
+      title: CaseClock
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
+  # ---- Daily background check ---------------------------------------------
+  scheduledTrigger:
+    - key: daily-sweep
+      function: sweep
+      interval: day
+
+  # ---- Actions: shared by the Rovo agent, the Rovo skill and the MCP server --
+  action:
+    - key: list-at-risk-cases
+      name: List at-risk immigration cases
+      function: fn-list-at-risk
+      actionVerb: GET
+      description: Lists immigration cases tracked by CaseClock that are red or amber risk, with the next deadline, problems and caseworker for each.
+      inputs:
+        minRisk:
+          title: Minimum risk
+          type: string
+          required: false
+          description: "Lowest risk level to include: red, amber (default) or green (all cases)."
+    - key: get-case-status
+      name: Get immigration case status
+      function: fn-case-status
+      actionVerb: GET
+      description: Returns CaseClock's risk level, deadlines, problems, missing documents and documents awaiting verification for one case.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: The Jira issue key of the case, for example CCDEMO-3.
+    - key: log-client-chaser
+      name: Log client chaser
+      function: fn-client-chaser
+      actionVerb: UPDATE
+      description: Records on a case that a chaser was sent to the client (adds a comment with the message) and starts the client-reply clock. Only call after the user confirms the message.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: The Jira issue key of the case.
+        message:
+          title: Message
+          type: string
+          required: true
+          description: The chaser message that was sent to the client.
+
+  rovo:agent:
+    - key: case-clerk
+      name: Case Clerk
+      description: Watches immigration case deadlines and evidence in CaseClock, prioritises your day and drafts client chasers.
+      prompt: |
+        You are Case Clerk, an assistant for UK immigration caseworkers using CaseClock in Jira.
+
+        Facts about cases (risk, deadlines, missing documents) come ONLY from the CaseClock actions.
+        Never calculate immigration deadlines or eligibility yourself and never invent rules:
+        CaseClock's rules engine does that, and legal judgement stays with the caseworker.
+
+        When asked what needs attention, call list-at-risk-cases and present the cases as a short
+        prioritised list: red first, then by nearest deadline. For each give the issue key, client,
+        the one or two most important problems and the caseworker.
+
+        When asked about one case, call get-case-status and explain the position in plain English.
+
+        When asked to chase a client, call get-case-status, then draft a polite, clear email to the
+        client listing exactly the missing or out-of-date documents and any date they must reach
+        the firm by. Show the draft and ask the user to confirm. Only after they confirm, call
+        log-client-chaser with the final message.
+
+        Use British English. Be concise. Do not give legal advice to clients in drafts; ask them for documents and information only.
+      conversationStarters:
+        - Which cases need attention this week?
+        - What is the status of CCDEMO-2?
+        - Draft a chaser for my red cases' missing documents
+      actions:
+        - list-at-risk-cases
+        - get-case-status
+        - log-client-chaser
+
+  rovo:mcp:
+    - key: caseclock-mcp
+      name: CaseClock
+      tools:
+        - list-at-risk-cases
+        - get-case-status
+        - log-client-chaser
+
+  # ---- Backend functions (all in src/index.js) ------------------------------
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: sweep
+      handler: index.sweep
+    - key: fn-list-at-risk
+      handler: index.listAtRiskCases
+    - key: fn-case-status
+      handler: index.getCaseStatus
+    - key: fn-client-chaser
+      handler: index.logClientChaser
+
+resources:
+  - key: ui
+    path: src/frontend/main-ui-kit
+    entry:
+      command-centre: command-centre.jsx
+      case-panel: case-panel.jsx
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - storage:app
+    - manage:jira-configuration
+
+app:
+  rovo:
+    tag: caseclk
+    description: UK immigration case deadlines, evidence checks and risk for caseworkers in Jira
+    keywords:
+      - immigration
+      - deadlines
+      - casework
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/7dc49bcf-737e-4e73-b6af-5eaea6cfe574
