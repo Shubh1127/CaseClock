@@ -326,3 +326,52 @@ export const RULES = [
     },
   },
 ];
+
+// ---------------------------------------------------------------------------
+// Document checklists. critical: true means "missing" is red, otherwise amber.
+// when(c): only required in some circumstances.
+// ---------------------------------------------------------------------------
+const under18 = (c) => c.applicantDob && ageOn(c.applicantDob, c.submittedOn || c.plannedApplicationDate || todayIso()) < 18;
+
+export const DOCUMENTS = {
+  SKILLED_WORKER: [
+    { id: 'passport', label: 'Current passport or travel document', critical: true },
+    { id: 'cos', label: 'Certificate of Sponsorship reference', critical: true },
+    { id: 'sponsor', label: 'Employer name and sponsor licence details' },
+    { id: 'job', label: 'Job title, occupation code and salary' },
+    { id: 'english', label: 'English language evidence' },
+    { id: 'maintenance', label: 'Bank statements (personal maintenance)', when: (c) => c.maintenanceRequired },
+    { id: 'tb', label: 'TB certificate', critical: true, when: (c) => c.tbRequired },
+    { id: 'dependants', label: 'Relationship documents for dependants', when: (c) => c.hasDependants },
+  ],
+  PARTNER: [
+    { id: 'passport', label: "Applicant's passport", critical: true },
+    { id: 'partner_status', label: "Partner's passport and proof of UK status", critical: true },
+    { id: 'marriage_cert', label: 'Marriage or civil partnership certificate', critical: true, when: (c) => c.relationshipType === 'MARRIED' },
+    { id: 'relationship', label: 'Relationship evidence (joint bills, tenancy, communication)' },
+    { id: 'financial', label: 'Financial evidence' },
+    { id: 'english', label: 'English language evidence' },
+    { id: 'previous_marriage', label: 'Divorce / death certificate from previous marriage', when: (c) => c.previouslyMarried },
+    { id: 'tb', label: 'TB certificate', critical: true, when: (c) => c.tbRequired },
+    { id: 'translations', label: 'Certified translations', when: (c) => c.needsTranslations },
+  ],
+  STUDENT: [
+    { id: 'passport', label: 'Valid passport', critical: true },
+    { id: 'cas', label: 'CAS reference number', critical: true },
+    { id: 'offer', label: 'Course offer details' },
+    { id: 'tuition', label: 'Proof of tuition fee funds' },
+    { id: 'living', label: 'Proof of living-cost funds' },
+    { id: 'english', label: 'English language evidence', when: (c) => !c.englishExempt },
+    { id: 'atas', label: 'ATAS certificate', when: (c) => c.atasRequired },
+    { id: 'tb', label: 'TB certificate', critical: true, when: (c) => c.tbRequired },
+    { id: 'parental_consent', label: 'Parental consent and relationship evidence (under 18)', critical: true, when: under18 },
+    { id: 'sponsor_consent', label: 'Financial sponsor consent', when: (c) => c.financialSponsor },
+  ],
+};
+
+/** The checklist that applies to this case, with each document's current status. */
+export function checklist(c) {
+  return (DOCUMENTS[c.route] || [])
+    .filter((d) => !d.when || d.when(c))
+    .map((d) => ({ id: d.id, label: d.label, critical: !!d.critical, status: c.docs?.[d.id] || 'missing' }));
+}
