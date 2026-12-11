@@ -76,3 +76,46 @@ export function ageOn(dob, on) {
 }
 
 const money = (n) => `£${Number(n).toLocaleString('en-GB')}`;
+
+// ---------------------------------------------------------------------------
+// Finding builders. A finding = { severity: 'red'|'amber'|'info', message, due? }
+// ---------------------------------------------------------------------------
+
+/**
+ * "Apply by" limits: a document or window that must still be valid on the day
+ * the application is made (CoS 3 months, TB 6 months, bank evidence 31 days...).
+ * - Already submitted: was the limit met on the submission date?
+ * - Not submitted: how many days are left, and does the planned date fit?
+ */
+function applyBy(c, today, due, label) {
+  if (c.submittedOn) {
+    return c.submittedOn <= due
+      ? { severity: 'info', message: `${label}: met on submission (${c.submittedOn})`, due }
+      : { severity: 'red', message: `${label}: limit ${due} had passed when submitted on ${c.submittedOn}`, due };
+  }
+  return byDate(today, due, label, c.plannedApplicationDate);
+}
+
+/** A plain calendar deadline, optionally checked against a planned date. */
+function byDate(today, due, label, plannedDate) {
+  const left = daysBetween(today, due);
+  if (left < 0) return { severity: 'red', message: `${label}: passed ${-left} day(s) ago (${due})`, due };
+  if (plannedDate && plannedDate > due) {
+    return { severity: 'red', message: `${label}: planned date ${plannedDate} is after the limit ${due}`, due };
+  }
+  if (left <= CONFIG.amberDays) return { severity: 'amber', message: `${label}: ${left} day(s) left (by ${due})`, due };
+  return { severity: 'info', message: `${label}: by ${due} (${left} days)`, due };
+}
+
+/** "Not before" limits: the earliest date an application may be made. */
+function notBefore(c, earliest, label) {
+  const date = c.submittedOn || c.plannedApplicationDate;
+  if (date && date < earliest) {
+    return { severity: 'red', message: `${label}: application date ${date} is before the earliest permitted date ${earliest}`, due: earliest, earliest: true };
+  }
+  return { severity: 'info', message: `${label}: from ${earliest}`, due: earliest, earliest: true };
+}
+
+const red = (message) => ({ severity: 'red', message });
+const amber = (message) => ({ severity: 'amber', message });
+const info = (message) => ({ severity: 'info', message });
