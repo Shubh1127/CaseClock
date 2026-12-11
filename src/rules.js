@@ -119,3 +119,76 @@ function notBefore(c, earliest, label) {
 const red = (message) => ({ severity: 'red', message });
 const amber = (message) => ({ severity: 'amber', message });
 const info = (message) => ({ severity: 'info', message });
+
+// ---------------------------------------------------------------------------
+// Rules. Each rule: metadata (shown in the Rules tab for auditability) + check().
+// check(c, ctx) returns a finding, an array of findings, or nothing.
+// ctx.appDate = submission date, else planned date, else today.
+// ---------------------------------------------------------------------------
+const MIN_AGE = { SKILLED_WORKER: 18, PARTNER: 18, STUDENT: 16 };
+
+export const RULES = [
+  // ----- All routes -----
+  {
+    id: 'MIN_AGE', routes: ['SKILLED_WORKER', 'PARTNER', 'STUDENT'], type: 'Eligibility',
+    title: 'Minimum age on application date (Skilled Worker 18, Partner 18 for both partners, Student 16)',
+    source: SRC.SW, effectiveFrom: '2025-07-22',
+    check(c, { appDate }) {
+      const min = MIN_AGE[c.route];
+      const out = [];
+      if (c.applicantDob && ageOn(c.applicantDob, appDate) < min) out.push(red(`Applicant is under ${min} on ${appDate}`));
+      if (c.route === 'PARTNER' && c.partnerDob && ageOn(c.partnerDob, appDate) < 18) out.push(red(`Partner is under 18 on ${appDate}`));
+      return out;
+    },
+  },
+  {
+    id: 'PASSPORT_VALID', routes: ['SKILLED_WORKER', 'PARTNER', 'STUDENT'], type: 'Evidence validity',
+    title: 'Passport must be valid travel/identity documentation',
+    source: SRC.SW_GUIDE, effectiveFrom: '2025-07-22',
+    check(c, { today, appDate }) {
+      if (!c.passportExpiry) return null;
+      if (c.passportExpiry < appDate) return red(`Passport expires ${c.passportExpiry}, before the application date`);
+      if (daysBetween(today, c.passportExpiry) <= CONFIG.passportWarnDays) return amber(`Passport expires soon (${c.passportExpiry})`);
+      return null;
+    },
+  },
+  {
+    id: 'CURRENT_VISA_EXPIRY', routes: ['SKILLED_WORKER', 'PARTNER', 'STUDENT'], type: 'Deadline',
+    title: 'In-UK extension or switch: apply before the current visa expires',
+    source: SRC.SW_GUIDE, effectiveFrom: '2025-07-22',
+    check(c, { today }) {
+      if (!c.insideUk || !c.currentVisaExpiry) return null;
+      return applyBy(c, today, c.currentVisaExpiry, 'Apply before current visa expires');
+    },
+  },
+  {
+    id: 'TB_6_MONTHS', routes: ['SKILLED_WORKER', 'PARTNER', 'STUDENT'], type: 'Evidence validity',
+    title: 'TB certificate issued within the 6 months before application and not expired',
+    source: SRC.TB, effectiveFrom: '2025-07-22',
+    check(c, { today }) {
+      if (!c.tbRequired || !c.tbIssued) return null; // a missing certificate is flagged by the document checklist
+      return applyBy(c, today, addMonths(c.tbIssued, 6), 'TB certificate 6-month validity');
+    },
+  },
+  {
+    id: 'ENGLISH_VERIFIED', routes: ['SKILLED_WORKER', 'PARTNER', 'STUDENT'], type: 'Human judgement',
+    title: 'English language evidence meets the route requirement (validity varies by test: caseworker confirms)',
+    source: SRC.ENGLISH, effectiveFrom: '2025-07-22',
+    check(c) {
+      if (c.englishExempt) return null;
+      return c.englishVerified ? null : amber('English language evidence not yet verified by a caseworker');
+    },
+  },
+  {
+    id: 'CLIENT_RESPONSE', routes: ['SKILLED_WORKER', 'PARTNER', 'STUDENT'], type: 'Case management',
+    title: `Client reply overdue: amber after ${CONFIG.clientChaseAmberDays} days, red after ${CONFIG.clientChaseRedDays} days`,
+    source: null, effectiveFrom: CONFIG.version,
+    check(c, { today }) {
+      if (!c.awaitingClientSince) return null;
+      const waited = daysBetween(c.awaitingClientSince, today);
+      if (waited >= CONFIG.clientChaseRedDays) return red(`No client reply for ${waited} days`);
+      if (waited >= CONFIG.clientChaseAmberDays) return amber(`Waiting ${waited} days for client reply`);
+      return info(`Waiting ${waited} day(s) for client reply`);
+    },
+  },
+];
