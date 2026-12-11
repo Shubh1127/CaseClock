@@ -191,4 +191,50 @@ export const RULES = [
       return info(`Waiting ${waited} day(s) for client reply`);
     },
   },
+
+  // ----- Skilled Worker -----
+  {
+    id: 'SW_COS_3_MONTHS', routes: ['SKILLED_WORKER'], type: 'Deadline',
+    title: 'Apply within 3 months of the Certificate of Sponsorship being issued',
+    source: SRC.SW, effectiveFrom: '2025-07-22',
+    check(c, { today }) {
+      if (!c.cosIssued) return amber('Certificate of Sponsorship issue date not recorded');
+      return applyBy(c, today, addMonths(c.cosIssued, 3), 'CoS 3-month window');
+    },
+  },
+  {
+    id: 'SW_EARLIEST', routes: ['SKILLED_WORKER'], type: 'Deadline',
+    title: 'Apply no more than 3 months before the job start date (CoS start date within 3 months of application)',
+    source: SRC.SW, effectiveFrom: '2025-07-22',
+    check(c) {
+      if (!c.jobStart) return null;
+      return notBefore(c, addMonths(c.jobStart, -3), 'Earliest application (3 months before job start)');
+    },
+  },
+  {
+    id: 'SW_SPONSOR', routes: ['SKILLED_WORKER'], type: 'Eligibility',
+    title: 'Employer must be a licensed sponsor and the occupation eligible',
+    source: SRC.SW, effectiveFrom: '2025-07-22',
+    check(c) {
+      const out = [];
+      if (c.sponsorApproved === false) out.push(red('Employer is not an approved sponsor'));
+      else if (c.sponsorApproved !== true) out.push(amber('Sponsor licence not yet confirmed'));
+      if (c.occupationEligible === false) out.push(red('Occupation code is not eligible'));
+      else if (c.occupationEligible !== true) out.push(amber('Occupation code eligibility not yet confirmed'));
+      return out;
+    },
+  },
+  {
+    id: 'SW_SALARY', routes: ['SKILLED_WORKER'], type: 'Human judgement',
+    title: `Salary meets the applicable option: standard option ${money(CONFIG.skilledWorkerStandardSalary)} and the going rate; other options have separate conditions`,
+    source: SRC.SW, effectiveFrom: '2025-07-22',
+    check(c) {
+      if (c.salary == null) return amber('Salary not recorded');
+      if (c.goingRate != null && c.salary < c.goingRate) return red(`Salary ${money(c.salary)} is below the occupation going rate ${money(c.goingRate)}`);
+      if (c.salary < CONFIG.skilledWorkerStandardSalary && !c.alternativeSalaryOption) {
+        return red(`Salary ${money(c.salary)} is below the standard ${money(CONFIG.skilledWorkerStandardSalary)}: confirm whether another salary option applies`);
+      }
+      return c.salaryVerified ? null : amber('Salary and occupation code need professional verification');
+    },
+  },
 ];
