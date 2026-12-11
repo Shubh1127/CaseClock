@@ -161,3 +161,11 @@ resolver.define('seedDemo', async ({ context }) => {
 resolver.define('runSweepNow', () => runSweep());
 
 export const handler = resolver.getDefinitions();
+
+// ---------------------------------------------------------------------------
+// Scheduled trigger
+// ---------------------------------------------------------------------------
+export const sweep = async () => {
+  const result = await runSweep();
+  console.log(`CaseClock sweep: ${JSON.stringify(result)}`);
+};
