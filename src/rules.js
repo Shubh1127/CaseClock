@@ -407,8 +407,10 @@ export function evaluateCase(c, today = todayIso()) {
     score: Math.min(100, reds * 30 + ambers * 10), // 0 = all clear, 100 = critical; used for sorting
     findings,
     deadlines,
-    // Next real deadline still ahead (earliest-application dates are not deadlines)
-    nextDeadline: deadlines.find((d) => !d.earliest && d.due >= today) || null,
+    // Most pressing real deadline: an overdue (red) one first, else the next one ahead.
+    // Earliest-application dates are not deadlines, so they are skipped.
+    nextDeadline: deadlines.find((d) => !d.earliest && d.due < today && d.severity === 'red')
+      || deadlines.find((d) => !d.earliest && d.due >= today) || null,
     documents: docs,
     missingDocuments: docs.filter((d) => d.status === 'missing').map((d) => d.label),
     unverifiedDocuments: docs.filter((d) => d.status === 'received').map((d) => d.label),

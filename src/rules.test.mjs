@@ -27,4 +27,8 @@ const sw = { route: 'SKILLED_WORKER', cosIssued: '2026-12-01', sponsorApproved: 
 assert.ok(evaluateCase(sw, '2026-12-10').findings.some((f) => f.ruleId === 'SW_SALARY' && f.severity === 'red'));
 assert.ok(!evaluateCase({ ...sw, alternativeSalaryOption: true }, '2026-12-10').findings.some((f) => f.ruleId === 'SW_SALARY'));
 
+// An overdue deadline is shown as the next deadline (it is the most pressing one).
+const li = demoCases('2026-12-10').find((d) => d.summary.startsWith('Li Wei'));
+assert.match(evaluateCase(li.case, '2026-12-10').nextDeadline.message, /Bank evidence 31-day limit: passed/);
+
 console.log('rules: all checks passed');
