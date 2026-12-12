@@ -139,7 +139,6 @@ const App = () => {
     <Stack space="space.300">
       <Inline spread="space-between" alignBlock="center">
         <Stack space="space.050">
-          <Heading size="xlarge">CaseClock Command Centre</Heading>
           <Text>Every immigration case, checked against deadline and evidence rules. Updated every time you open this page and daily in the background.</Text>
         </Stack>
         <ButtonGroup>
