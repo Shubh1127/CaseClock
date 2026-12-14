@@ -63,8 +63,14 @@ async function buildCaseRows(accountId) {
         awaitingClientDays: c.awaitingClientSince ? daysSince(c.awaitingClientSince, today) : null,
       };
     })
-    .sort((a, b) => b.score - a.score || (a.nextDeadline?.due || '9999') .localeCompare(b.nextDeadline?.due || '9999'));
+    // Red before amber before green; within a level, higher score, then nearest deadline.
+    // (Score alone is not enough: three ambers score the same as one red.)
+    .sort((a, b) => RISK_RANK[a.risk] - RISK_RANK[b.risk]
+      || b.score - a.score
+      || (a.nextDeadline?.due || '9999').localeCompare(b.nextDeadline?.due || '9999'));
 }
+
+const RISK_RANK = { red: 0, amber: 1, green: 2 };
 
 const addDaysIso = (s, n) => new Date(Date.parse(`${s}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const daysSince = (s, today) => Math.round((Date.parse(today) - Date.parse(s)) / 86400000);
