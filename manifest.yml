@@ -130,6 +130,10 @@ permissions:
     - read:jira-user
     - storage:app
     - manage:jira-configuration
+    # Teamwork Graph (Preview): read-only, runs as the signed-in user.
+    - read:graph:user:atlassian
+    - read:graph:team:atlassian
+    - read:graph:issue:jira
 
 app:
   rovo:

@@ -6,9 +6,9 @@
 import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
   Box, Button, ButtonGroup, DynamicTable, EmptyState, Heading, Inline, Link, Lozenge, SectionMessage,
-  Spinner, Stack, Strong, Tab, TabList, TabPanel, Tabs, Text, User, xcss,
+  Spinner, Stack, Strong, Tab, TabList, TabPanel, Tabs, Text, Tooltip, User, xcss,
 } from '@forge/react';
-import { invoke } from '@forge/bridge';
+import { invoke, requestTeamworkGraph } from '@forge/bridge';
 
 const RISK = {
   red: <Lozenge appearance="removed" isBold>Red</Lozenge>,
@@ -75,6 +75,83 @@ const CaseTable = ({ rows, emptyText }) =>
   ) : (
     <Text>{emptyText}</Text>
   );
+
+/*
+ * Teamwork Graph: each caseworker's open Jira work across ALL projects, not just
+ * immigration cases, so a manager can see who has room to take on a red case.
+ * The query runs in the browser as the signed-in user, so it only counts work items
+ * that user is allowed to see.
+ */
+const ASSIGNED_WORK_QUERY = `query caseclock_assignedWork($userId: ID!, $after: String) {
+  atlassianUserAssignedJiraWorkItems(userId: $userId, first: 25, after: $after) {
+    edges { node { ... on JiraWorkItem { key resolvedAt } } }
+    pageInfo { hasNextPage endCursor }
+  }
+}`;
+const MAX_WORK_PAGES = 4; // 25 per page (the API maximum), so we count up to 100 items
+
+async function openWorkCount(accountId) {
+  let after = null;
+  let open = 0;
+  for (let page = 0; page < MAX_WORK_PAGES; page++) {
+    const { data, errors } = await requestTeamworkGraph(ASSIGNED_WORK_QUERY, { userId: `ari:cloud:identity::user/${accountId}`, after });
+    const conn = data?.atlassianUserAssignedJiraWorkItems;
+    // Teamwork Graph can return errors with HTTP 200, so check the payload, not just the status.
+    if (!conn) throw new Error(errors?.[0]?.message || 'Teamwork Graph returned no data');
+    open += conn.edges.filter((e) => e?.node && !e.node.resolvedAt).length;
+    if (!conn.pageInfo?.hasNextPage) return { open, capped: false };
+    after = conn.pageInfo.endCursor;
+  }
+  return { open, capped: true };
+}
+
+const CaseworkersTab = ({ rows }) => {
+  // Group the evaluated cases by caseworker (Jira assignee).
+  const byPerson = {};
+  rows.filter((r) => r.assignee).forEach((r) => {
+    if (!byPerson[r.assignee.accountId]) byPerson[r.assignee.accountId] = { ...r.assignee, red: 0, amber: 0, cases: 0 };
+    const p = byPerson[r.assignee.accountId];
+    p.cases += 1;
+    if (r.risk !== 'green') p[r.risk] += 1;
+  });
+  const people = Object.values(byPerson).sort((a, b) => b.red - a.red || b.amber - a.amber);
+
+  const [work, setWork] = useState({}); // accountId -> { open, capped } or { error }
+  useEffect(() => {
+    people.forEach((p) => openWorkCount(p.accountId).then(
+      (w) => setWork((s) => ({ ...s, [p.accountId]: w })),
+      (e) => setWork((s) => ({ ...s, [p.accountId]: { error: e.message } })),
+    ));
+  }, [rows]);
+
+  const workCell = (w) => {
+    if (!w) return <Spinner size="small" />;
+    if (w.error) return <Tooltip content={w.error}><Text>Unavailable</Text></Tooltip>;
+    return <Text>{w.open}{w.capped ? '+' : ''}</Text>;
+  };
+
+  if (!people.length) return <Text>No cases are assigned to anyone yet.</Text>;
+  return (
+    <Stack space="space.200">
+      <SectionMessage appearance="information" title="Who has room for an urgent case?">
+        <Text>Open Jira work comes from Atlassian Teamwork Graph. It counts everything assigned to each person across Jira, not just immigration cases.</Text>
+      </SectionMessage>
+      <DynamicTable
+        head={{ cells: ['Caseworker', 'Red cases', 'Amber cases', 'Cases tracked', 'Open Jira work (all projects)'].map((h) => ({ key: h, content: h })) }}
+        rows={people.map((p) => ({
+          key: p.accountId,
+          cells: [
+            { key: 'who', content: <User accountId={p.accountId} /> },
+            { key: 'red', content: p.red ? <Lozenge appearance="removed" isBold>{String(p.red)}</Lozenge> : '0' },
+            { key: 'amber', content: p.amber ? <Lozenge appearance="moved" isBold>{String(p.amber)}</Lozenge> : '0' },
+            { key: 'cases', content: String(p.cases) },
+            { key: 'work', content: workCell(work[p.accountId]) },
+          ],
+        }))}
+      />
+    </Stack>
+  );
+};
 
 const RulesTab = () => {
   const [data, setData] = useState(null);
@@ -174,6 +251,7 @@ const App = () => {
               <Tab>Missing evidence ({totals.missingEvidence})</Tab>
               <Tab>Awaiting client ({totals.awaitingClient})</Tab>
               <Tab>All cases ({rows.length})</Tab>
+              <Tab>Caseworkers</Tab>
               <Tab>Rules</Tab>
             </TabList>
             <TabPanel><Box xcss={pad}><CaseTable rows={attention} emptyText="Nothing needs attention. 🎉" /></Box></TabPanel>
@@ -181,6 +259,7 @@ const App = () => {
             <TabPanel><Box xcss={pad}><CaseTable rows={rows.filter((r) => r.missingDocuments.length)} emptyText="No missing evidence." /></Box></TabPanel>
             <TabPanel><Box xcss={pad}><CaseTable rows={rows.filter((r) => r.awaitingClientDays >= 7)} emptyText="No overdue client replies." /></Box></TabPanel>
             <TabPanel><Box xcss={pad}><CaseTable rows={rows} emptyText="No cases." /></Box></TabPanel>
+            <TabPanel><Box xcss={pad}><CaseworkersTab rows={rows} /></Box></TabPanel>
             <TabPanel><Box xcss={pad}><RulesTab /></Box></TabPanel>
           </Tabs>
         </>
