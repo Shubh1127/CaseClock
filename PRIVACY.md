@@ -18,6 +18,10 @@ CaseClock does not store client names, contact details or documents. Names stay 
 
 All data is stored in Atlassian's Forge hosted storage, inside your Atlassian cloud site. CaseClock runs entirely on Atlassian infrastructure ("Runs on Atlassian"). It makes **no calls to external servers** and sends no data to the developer or to any third party.
 
+## Teamwork Graph
+
+The Caseworkers tab reads, through Atlassian Teamwork Graph, which Jira work items are assigned to each caseworker, and shows a count. It runs as the signed-in user, so it only sees work that user can already see. CaseClock does not store these results.
+
 ## Who can see it
 
 CaseClock checks Jira permissions on every request. A user sees a case only if they can browse that Jira issue, and can change it only if they can edit that issue. The Rovo agent and MCP tools apply the same checks for the person using them.
