@@ -19,7 +19,7 @@ Runs on Atlassian: no external servers, and all data stays in your site. See [PR
 1. Install CaseClock from the installation link on the Devpost page and allow access.
 2. In Jira, open **Apps → CaseClock Command Centre**.
 3. Click **Load demo cases** (needs a Jira admin). This creates a project, **CCDEMO**, with 7 fictional cases covering every route and risk level.
-4. Open a case, for example **CCDEMO-2**, to see the CaseClock panel. Change a document to *Verified*, or edit a date, and watch the risk update.
+4. Open a case, for example **CCDEMO-2**. Under the issue title, click the **Apps icon (⬡)** and choose **CaseClock** to open the panel. Change a document to *Verified*, or edit a date, and watch the risk update.
 5. Click **Run daily check now**. Cases whose risk changed get a Jira comment.
 6. Open the **Caseworkers** tab to see workload from Teamwork Graph. Teamwork Graph scopes are granted by an **org admin** at install.
 
