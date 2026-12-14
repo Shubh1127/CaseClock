@@ -7,6 +7,7 @@ A missed visa deadline or a stale bank statement can sink an application. CaseCl
 - **Deterministic rules engine:** Skilled Worker, Spouse/Partner (including fiancé) and Student routes. Each rule links to its GOV.UK source, with an effective-from date and a last-verified date. No AI is used to calculate deadlines.
 - **Case panel** on every issue: deadlines, problems and a document checklist (Missing, Received or Verified).
 - **Command Centre:** every case sorted by urgency, with tabs for *Needs attention*, *Due in 7 days*, *Missing evidence*, *Awaiting client* and *Rules*.
+- **Caseworkers tab (Atlassian Teamwork Graph):** red and amber cases per caseworker, next to each person's open Jira work across *all* projects, so a manager can see who has room to take an urgent case.
 - **Daily sweep:** comments on a case when its risk level changes.
 - **Case Clerk Rovo agent:** "Which cases need attention this week?" It can draft a client chaser and log it, but only after you confirm.
 - **MCP tools** for outside AI agents (Claude, Cursor and others), plus an open-source skill in [`skills/caseclock-casework/SKILL.md`](skills/caseclock-casework/SKILL.md).
@@ -20,6 +21,7 @@ Runs on Atlassian: no external servers, and all data stays in your site. See [PR
 3. Click **Load demo cases** (needs a Jira admin). This creates a project, **CCDEMO**, with 7 fictional cases covering every route and risk level.
 4. Open a case, for example **CCDEMO-2**, to see the CaseClock panel. Change a document to *Verified*, or edit a date, and watch the risk update.
 5. Click **Run daily check now**. Cases whose risk changed get a Jira comment.
+6. Open the **Caseworkers** tab to see workload from Teamwork Graph. Teamwork Graph scopes are granted by an **org admin** at install.
 
 ### Rovo agent (sites with Rovo)
 
@@ -47,6 +49,7 @@ Run `/mcp` to sign in, then ask "Which immigration cases are at risk?". The tool
 | Demo cases (relative dates, so they stay realistic) | `src/demo.js` |
 | Jira and storage access, permission checks | `src/jira.js` |
 | Resolvers, daily sweep, Rovo and MCP actions | `src/index.js` |
+| Teamwork Graph workload query (`atlassianUserAssignedJiraWorkItems`) | `src/frontend/main-ui-kit/command-centre.jsx` |
 | UI Kit screens | `src/frontend/main-ui-kit/` |
 
 Each rule records its route, rule id, trigger, calculation, deadline type, severity, source URL, effective-from date and last-verified date. Rules that need human judgement (salary options, financial exceptions) stay amber until a caseworker marks them verified.
