@@ -31,4 +31,35 @@ assert.ok(!evaluateCase({ ...sw, alternativeSalaryOption: true }, '2026-12-10').
 const li = demoCases('2026-12-10').find((d) => d.summary.startsWith('Li Wei'));
 assert.match(evaluateCase(li.case, '2026-12-10').nextDeadline.message, /Bank evidence 31-day limit: passed/);
 
+// Missing essential information is amber ("needs information"), never a silent green.
+const allDocs = Object.fromEntries(['passport', 'cos', 'sponsor', 'job', 'english', 'cas', 'offer', 'tuition', 'living', 'partner_status', 'marriage_cert', 'relationship', 'financial'].map((id) => [id, 'verified']));
+const complete = {
+  SKILLED_WORKER: { route: 'SKILLED_WORKER', insideUk: true, currentVisaExpiry: '2027-06-01', applicantDob: '1990-01-01', passportExpiry: '2030-01-01', cosIssued: '2026-12-01', jobStart: '2027-02-01', sponsorApproved: true, occupationEligible: true, englishVerified: true, salary: 50000, salaryVerified: true, docs: allDocs },
+  STUDENT: { route: 'STUDENT', applicantDob: '2000-01-01', passportExpiry: '2030-01-01', courseStart: '2027-05-01', plannedApplicationDate: '2026-12-20', fundsHeld: 99999, fundsHeldFrom: '2026-11-01', bankStatementDate: '2026-12-10', englishVerified: true, docs: allDocs },
+  PARTNER: { route: 'PARTNER', relationshipType: 'MARRIED', applicantDob: '1990-01-01', partnerDob: '1990-01-01', passportExpiry: '2030-01-01', income: 40000, englishVerified: true, docs: allDocs },
+};
+for (const c of Object.values(complete)) assert.equal(evaluateCase(c, '2026-12-16').risk, 'green', `${c.route} baseline should be green`);
+for (const [route, field, ruleId] of [
+  ['SKILLED_WORKER', 'currentVisaExpiry', 'CURRENT_VISA_EXPIRY'],
+  ['SKILLED_WORKER', 'passportExpiry', 'PASSPORT_VALID'],
+  ['SKILLED_WORKER', 'applicantDob', 'MIN_AGE'],
+  ['PARTNER', 'partnerDob', 'MIN_AGE'],
+  ['SKILLED_WORKER', 'jobStart', 'SW_EARLIEST'],
+  ['STUDENT', 'fundsHeldFrom', 'STUDENT_28_DAYS'],
+  ['STUDENT', 'bankStatementDate', 'STUDENT_BANK_31_DAYS'],
+]) {
+  const { [field]: _, ...missing } = complete[route];
+  const r = evaluateCase(missing, '2026-12-16');
+  assert.equal(r.risk, 'amber', `${route} without ${field} must not be green`);
+  assert.ok(r.findings.some((f) => f.ruleId === ruleId && f.severity === 'amber'), `${ruleId} flags missing ${field}`);
+}
+// Outside-UK applicants have no current visa to expire: not flagged.
+assert.ok(!evaluateCase({ ...complete.SKILLED_WORKER, insideUk: false, currentVisaExpiry: undefined }, '2026-12-16').findings.some((f) => f.ruleId === 'CURRENT_VISA_EXPIRY'));
+
+// A malformed stored case fails loudly (red) instead of throwing.
+const broken = evaluateCase({ ...complete.SKILLED_WORKER, cosIssued: '2026-13-45' }, '2026-12-16');
+assert.equal(broken.risk, 'red');
+assert.ok(broken.findings.some((f) => f.ruleId === 'SW_COS_3_MONTHS' && /review this case's dates/.test(f.message)));
+assert.equal(evaluateCase({ route: 'NOPE', docs: {} }, '2026-12-16').risk, 'red');
+
 console.log('rules: all checks passed');

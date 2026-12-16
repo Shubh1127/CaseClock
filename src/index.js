@@ -22,6 +22,8 @@ import {
 /** Validate case data coming from the browser before it is stored. */
 const DOC_STATUSES = ['missing', 'received', 'verified'];
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+// Shape alone lets "2026-13-45" through; a real date survives a round trip unchanged.
+const isRealDate = (s) => !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
 function sanitizeCase(data) {
   if (!data || !ROUTES[data.route]) throw new Error('Unknown visa route');
   const clean = { route: data.route, docs: {} };
@@ -30,7 +32,10 @@ function sanitizeCase(data) {
     if (!/^[a-zA-Z]{1,40}$/.test(k)) continue;
     if (v === null || v === '' || v === undefined) continue;
     if (typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) clean[k] = v;
-    else if (typeof v === 'string' && (ISO_DATE.test(v) || /^[A-Z_]{1,20}$/.test(v))) clean[k] = v;
+    else if (typeof v === 'string' && ISO_DATE.test(v)) {
+      if (!isRealDate(v)) throw new Error(`${k}: ${v} is not a real date`);
+      clean[k] = v;
+    } else if (typeof v === 'string' && /^[A-Z_]{1,20}$/.test(v)) clean[k] = v;
   }
   const allowedDocs = new Set(DOCUMENTS[data.route].map((d) => d.id));
   for (const [id, status] of Object.entries(data.docs || {})) {
@@ -164,7 +169,11 @@ resolver.define('seedDemo', async ({ context }) => {
   return info;
 });
 
-resolver.define('runSweepNow', () => runSweep());
+resolver.define('runSweepNow', async ({ context }) => {
+  // Same pattern as seedDemo: the sweep writes comments as the app on every case, so admins only.
+  if (!(await isJiraAdmin(context.accountId))) throw new Error('Only a Jira administrator can run the daily check');
+  return runSweep();
+});
 
 export const handler = resolver.getDefinitions();
 

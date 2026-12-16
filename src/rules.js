@@ -136,8 +136,12 @@ export const RULES = [
     check(c, { appDate }) {
       const min = MIN_AGE[c.route];
       const out = [];
-      if (c.applicantDob && ageOn(c.applicantDob, appDate) < min) out.push(red(`Applicant is under ${min} on ${appDate}`));
-      if (c.route === 'PARTNER' && c.partnerDob && ageOn(c.partnerDob, appDate) < 18) out.push(red(`Partner is under 18 on ${appDate}`));
+      if (!c.applicantDob) out.push(amber('Applicant date of birth not recorded: age cannot be checked'));
+      else if (ageOn(c.applicantDob, appDate) < min) out.push(red(`Applicant is under ${min} on ${appDate}`));
+      if (c.route === 'PARTNER') {
+        if (!c.partnerDob) out.push(amber('Partner date of birth not recorded: age cannot be checked'));
+        else if (ageOn(c.partnerDob, appDate) < 18) out.push(red(`Partner is under 18 on ${appDate}`));
+      }
       return out;
     },
   },
@@ -146,7 +150,7 @@ export const RULES = [
     title: 'Passport must be valid travel/identity documentation',
     source: SRC.SW_GUIDE, effectiveFrom: '2025-07-22',
     check(c, { today, appDate }) {
-      if (!c.passportExpiry) return null;
+      if (!c.passportExpiry) return amber('Passport expiry date not recorded: validity cannot be checked');
       if (c.passportExpiry < appDate) return red(`Passport expires ${c.passportExpiry}, before the application date`);
       if (daysBetween(today, c.passportExpiry) <= CONFIG.passportWarnDays) return amber(`Passport expires soon (${c.passportExpiry})`);
       return null;
@@ -157,7 +161,8 @@ export const RULES = [
     title: 'In-UK extension or switch: apply before the current visa expires',
     source: SRC.SW_GUIDE, effectiveFrom: '2025-07-22',
     check(c, { today }) {
-      if (!c.insideUk || !c.currentVisaExpiry) return null;
+      if (!c.insideUk) return null;
+      if (!c.currentVisaExpiry) return amber('Current visa expiry not recorded: the apply-by deadline cannot be calculated');
       return applyBy(c, today, c.currentVisaExpiry, 'Apply before current visa expires');
     },
   },
@@ -207,7 +212,7 @@ export const RULES = [
     title: 'Apply no more than 3 months before the job start date (CoS start date within 3 months of application)',
     source: SRC.SW, effectiveFrom: '2025-07-22',
     check(c) {
-      if (!c.jobStart) return null;
+      if (!c.jobStart) return amber('Job start date not recorded: earliest application date cannot be calculated');
       return notBefore(c, addMonths(c.jobStart, -3), 'Earliest application (3 months before job start)');
     },
   },
@@ -302,7 +307,8 @@ export const RULES = [
     title: 'Money held for 28 consecutive days, ending on the closing balance date',
     source: SRC.STUDENT_MONEY, effectiveFrom: CONFIG.version,
     check(c) {
-      if (!c.fundsHeldFrom || !c.bankStatementDate) return null;
+      if (!c.bankStatementDate) return null; // flagged by STUDENT_BANK_31_DAYS
+      if (!c.fundsHeldFrom) return amber('Funds held since date not recorded: 28-day requirement cannot be checked');
       const held = daysBetween(c.fundsHeldFrom, c.bankStatementDate) + 1; // inclusive count
       return held < 28 ? red(`Funds held for ${held} consecutive days; 28 required (from ${addDays(c.bankStatementDate, -27)})`) : null;
     },
@@ -312,7 +318,7 @@ export const RULES = [
     title: 'Financial evidence dated no more than 31 days before application',
     source: SRC.STUDENT_MONEY, effectiveFrom: CONFIG.version,
     check(c, { today }) {
-      if (!c.bankStatementDate) return null;
+      if (!c.bankStatementDate) return amber('Bank statement closing date not recorded: 31-day limit cannot be checked');
       return applyBy(c, today, addDays(c.bankStatementDate, 31), 'Bank evidence 31-day limit');
     },
   },
@@ -385,9 +391,17 @@ export function evaluateCase(c, today = todayIso()) {
   const ctx = { today, appDate: c.submittedOn || c.plannedApplicationDate || today };
   const findings = [];
 
+  if (!DOCUMENTS[c.route]) findings.push({ ...red(`Unknown visa route "${c.route}": case cannot be checked`), ruleId: 'ROUTE' });
   for (const rule of RULES) {
     if (!rule.routes.includes(c.route)) continue;
-    for (const f of [].concat(rule.check(c, ctx) || [])) findings.push({ ...f, ruleId: rule.id, source: rule.source });
+    let result;
+    try {
+      result = rule.check(c, ctx);
+    } catch (e) {
+      // Bad stored data (e.g. an impossible date) fails this rule only, loudly, as red.
+      result = red(`Could not check "${rule.title}" (${e.message}): review this case's dates`);
+    }
+    for (const f of [].concat(result || [])) findings.push({ ...f, ruleId: rule.id, source: rule.source });
   }
 
   const docs = checklist(c);
