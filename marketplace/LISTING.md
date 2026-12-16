@@ -11,8 +11,8 @@ Copy each field into the listing form at https://marketplace.atlassian.com/manag
 ## Name (≤60)
 CaseClock: Immigration Deadlines & Evidence
 
-## Tagline (≤130)
-Never miss a UK immigration deadline. CaseClock works out every deadline, checks evidence and flags risk on each Jira case.
+## Tagline (≤130, no ending punctuation)
+Never miss a UK immigration deadline. CaseClock works out every deadline, checks evidence and flags risk on each Jira case
 
 ## Summary (≤250)
 CaseClock turns Jira issues into UK immigration cases. It works out each deadline from published Home Office rules, tracks the evidence, gives every case a Red, Amber or Green risk level, and checks your whole caseload daily.
