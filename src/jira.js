@@ -73,8 +73,10 @@ export async function isJiraAdmin(accountId) {
 }
 
 /**
- * Summary/assignee for the issues the user may see.
- * Returns a map: issueId -> { key, summary, assignee }.
+ * Summary/assignee/status for the issues the user may see.
+ * Returns a map: issueId -> { key, summary, assignee, done }.
+ * done = the issue is in a "Done" status category (closed, decided, withdrawn...).
+ * Deleted issues are simply absent from the map.
  * accountId = null means "system" (the daily sweep), which sees everything.
  */
 export async function issuesById(ids, accountId) {
@@ -86,13 +88,14 @@ export async function issuesById(ids, accountId) {
     const chunk = wanted.slice(i, i + 100);
     const data = await jira(route`/rest/api/3/search/jql`, {
       method: 'POST',
-      body: JSON.stringify({ jql: `id in (${chunk.map(Number).join(',')})`, fields: ['summary', 'assignee'], maxResults: 100 }),
+      body: JSON.stringify({ jql: `id in (${chunk.map(Number).join(',')})`, fields: ['summary', 'assignee', 'status'], maxResults: 100 }),
     });
     for (const issue of data.issues || []) {
       out[issue.id] = {
         key: issue.key,
         summary: issue.fields.summary,
         assignee: issue.fields.assignee ? { accountId: issue.fields.assignee.accountId, name: issue.fields.assignee.displayName } : null,
+        done: issue.fields.status?.statusCategory?.key === 'done',
       };
     }
   }
@@ -106,9 +109,15 @@ export async function issueByKey(issueKey, accountId) {
   return { id: issue.id, key: issue.key, summary: issue.fields.summary };
 }
 
-/** Add a comment (bold heading + bullet list), as the app. */
-export async function addComment(issueId, heading, lines = []) {
-  const content = [{ type: 'paragraph', content: [{ type: 'text', text: heading, marks: [{ type: 'strong' }] }] }];
+/**
+ * Add a comment (bold heading + bullet list), as the app.
+ * mention = { accountId, name } puts an @mention of that person before the heading,
+ * which is how Jira notifies a specific user (subject to their notification settings).
+ */
+export async function addComment(issueId, heading, lines = [], mention = null) {
+  const first = [{ type: 'text', text: heading, marks: [{ type: 'strong' }] }];
+  if (mention?.accountId) first.unshift({ type: 'mention', attrs: { id: mention.accountId, text: `@${mention.name || 'caseworker'}` } }, { type: 'text', text: ' ' });
+  const content = [{ type: 'paragraph', content: first }];
   if (lines.length) {
     content.push({
       type: 'bulletList',

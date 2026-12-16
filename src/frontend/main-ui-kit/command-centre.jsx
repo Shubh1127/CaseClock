@@ -153,6 +153,22 @@ const CaseworkersTab = ({ rows }) => {
   );
 };
 
+/** "Last daily check" line: when the sweep last ran and what it did (from the stored run history). */
+const LastRun = ({ run, closed }) => {
+  const hidden = closed ? ` · ${closed} closed case(s) hidden` : '';
+  if (!run) return <Text size="small">Daily check has not run yet{hidden}.</Text>;
+  return (
+    <Text size="small">
+      Last daily check: {new Date(run.at).toLocaleString('en-GB')} ({run.trigger}) · {run.checked} checked · {run.reminders} reminder(s) · {run.escalations} escalation(s)
+      {run.failures.length ? ` · ⚠️ ${run.failures.length} case(s) failed, see app logs` : ''}{hidden}
+    </Text>
+  );
+};
+
+const VERIFICATION = {
+  Verified: 'success', Outdated: 'removed', Unverified: 'moved', 'Firm policy': 'default',
+};
+
 const RulesTab = () => {
   const [data, setData] = useState(null);
   useEffect(() => { invoke('getRules').then(setData); }, []);
@@ -165,8 +181,15 @@ const RulesTab = () => {
           Figures in use: Skilled Worker standard salary £{data.config.skilledWorkerStandardSalary.toLocaleString('en-GB')} · Partner minimum income £{data.config.partnerMinIncome.toLocaleString('en-GB')} · Student living costs £{data.config.studentLivingMonthly.LONDON}/month London, £{data.config.studentLivingMonthly.OUTSIDE_LONDON} elsewhere · Amber when a deadline is {data.config.amberDays} days away or less.
         </Text>
       </SectionMessage>
+      {data.rules.some((r) => r.status === 'Unverified' || r.status === 'Outdated') && (
+        <SectionMessage appearance="warning" title="Some rules are not verified">
+          <Text>
+            {data.rules.filter((r) => r.status === 'Unverified').length} rule(s) have not been checked by a qualified adviser and {data.rules.filter((r) => r.status === 'Outdated').length} were last verified more than {data.config.ruleReviewDays} days ago. Check them against their GOV.UK source before relying on them.
+          </Text>
+        </SectionMessage>
+      )}
       <DynamicTable
-        head={{ cells: ['Rule', 'Type', 'Routes', 'Effective from', 'Source'].map((h) => ({ key: h, content: h })) }}
+        head={{ cells: ['Rule', 'Type', 'Routes', 'Effective from', 'Verification', 'Source'].map((h) => ({ key: h, content: h })) }}
         rows={data.rules.map((r) => ({
           key: r.id,
           cells: [
@@ -174,6 +197,7 @@ const RulesTab = () => {
             { key: 'Type', content: r.type },
             { key: 'Routes', content: r.routes.map((x) => data.routes[x]).join(', ') },
             { key: 'Effective from', content: r.effectiveFrom },
+            { key: 'Verification', content: <Stack><Lozenge appearance={VERIFICATION[r.status]}>{r.status}</Lozenge>{r.lastVerified && <Text size="small">{r.lastVerified}</Text>}</Stack> },
             { key: 'Source', content: r.source ? <Link href={r.source} openNewTab>GOV.UK</Link> : 'Firm policy' },
           ],
         }))}
@@ -205,7 +229,7 @@ const App = () => {
   };
 
   const seed = () => run('seed', () => invoke('seedDemo'), (r) => `Demo loaded: ${r.created} fictional cases in project ${r.projectKey}.`);
-  const sweep = () => run('sweep', () => invoke('runSweepNow'), (r) => `Daily check done: ${r.checked} cases checked, ${r.commented} risk-change comment(s) added.`);
+  const sweep = () => run('sweep', () => invoke('runSweepNow'), (r) => `Daily check done: ${r.checked} active case(s) checked, ${r.reminders} reminder(s), ${r.escalations} overdue escalation(s), ${r.comments} comment(s).`);
 
   if (!data) return message ? <SectionMessage appearance="error"><Text>{message.text}</Text></SectionMessage> : <Spinner label="Loading caseload" />;
 
@@ -217,6 +241,7 @@ const App = () => {
       <Inline spread="space-between" alignBlock="center">
         <Stack space="space.050">
           <Text>Every immigration case, checked against deadline and evidence rules. Updated every time you open this page and daily in the background.</Text>
+          <LastRun run={data.lastRun} closed={data.closed} />
         </Stack>
         <ButtonGroup>
           {!data.demoLoaded && <Button appearance="primary" onClick={seed} isDisabled={!!busy}>{busy === 'seed' ? 'Loading demo…' : 'Load demo cases'}</Button>}

@@ -7,7 +7,7 @@
  */
 import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
-  Button, DatePicker, DynamicTable, Heading, Inline, Label, Lozenge, Modal, ModalBody, ModalFooter,
+  Button, DatePicker, DynamicTable, Em, Heading, Inline, Label, Lozenge, Modal, ModalBody, ModalFooter,
   ModalHeader, ModalTitle, ModalTransition, SectionMessage, Select, Spinner, Stack, Strong, Text, Textfield, Toggle,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
@@ -56,6 +56,8 @@ const ROUTE_FIELDS = {
     ['needsTranslations', 'Documents need certified translation', 'bool'],
   ],
   STUDENT: [
+    ['fundingType', 'How the student is funded', 'select', [['BANK', 'Own / sponsor money in the bank'], ['LOAN', 'Student loan (manual check: no verified rules)'], ['MIXED', 'Bank and loan (manual check: no verified rules)']]],
+    ['fundsCheckedManually', 'Loan / mixed funding checked by a caseworker', 'bool'],
     ['courseStart', 'Course start date', 'date'],
     ['studyInLondon', 'Studying in London', 'bool'],
     ['courseMonths', 'Course length (months)', 'number'],
@@ -197,7 +199,7 @@ const App = () => {
         <SectionMessage appearance={ev.risk === 'red' ? 'error' : 'warning'} title={`${problems.length} issue(s) need attention`}>
           <Stack space="space.050">
             {problems.map((f, i) => (
-              <Inline key={i} space="space.100" alignBlock="start">{SEVERITY_LOZENGE[f.severity]}<Text>{f.message}</Text></Inline>
+              <Inline key={i} space="space.100" alignBlock="start">{SEVERITY_LOZENGE[f.severity]}<Text>{f.message} <Em>({f.category})</Em></Text></Inline>
             ))}
           </Stack>
         </SectionMessage>
@@ -208,12 +210,13 @@ const App = () => {
       <Heading size="small">Deadlines</Heading>
       {ev.deadlines.length ? (
         <DynamicTable
-          head={{ cells: [{ key: 'due', content: 'Date' }, { key: 'what', content: 'What' }, { key: 'sev', content: 'Status' }] }}
+          head={{ cells: [{ key: 'due', content: 'Date' }, { key: 'what', content: 'What' }, { key: 'type', content: 'Type' }, { key: 'sev', content: 'Status' }] }}
           rows={ev.deadlines.map((d, i) => ({
             key: `d${i}`,
             cells: [
               { key: 'due', content: d.due },
               { key: 'what', content: d.message },
+              { key: 'type', content: d.earliest ? 'Earliest date' : d.category },
               { key: 'sev', content: SEVERITY_LOZENGE[d.severity] },
             ],
           }))}

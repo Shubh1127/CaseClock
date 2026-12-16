@@ -24,6 +24,8 @@ export const CONFIG = {
   passportWarnDays: 90, // passport expiring within this window is flagged
   clientChaseAmberDays: 7, // waiting this long for a client reply = amber
   clientChaseRedDays: 21, // waiting this long = red
+  reminderDays: [30, 14, 7, 3, 1], // FIRM POLICY, not a legal requirement: comment on a case this many days before each deadline
+  ruleReviewDays: 180, // FIRM POLICY, not a legal requirement: a rule verified longer ago than this is shown as "Outdated"
   skilledWorkerStandardSalary: 41700, // standard salary option (other options exist)
   partnerMinIncome: 29000, // standard minimum income requirement (exceptions exist)
   studentLivingMonthly: { LONDON: 1570, OUTSIDE_LONDON: 1203 },
@@ -90,8 +92,8 @@ const money = (n) => `£${Number(n).toLocaleString('en-GB')}`;
 function applyBy(c, today, due, label) {
   if (c.submittedOn) {
     return c.submittedOn <= due
-      ? { severity: 'info', message: `${label}: met on submission (${c.submittedOn})`, due }
-      : { severity: 'red', message: `${label}: limit ${due} had passed when submitted on ${c.submittedOn}`, due };
+      ? { severity: 'info', message: `${label}: met on submission (${c.submittedOn})`, due, label, submitted: true }
+      : { severity: 'red', message: `${label}: limit ${due} had passed when submitted on ${c.submittedOn}`, due, label, submitted: true };
   }
   return byDate(today, due, label, c.plannedApplicationDate);
 }
@@ -99,12 +101,12 @@ function applyBy(c, today, due, label) {
 /** A plain calendar deadline, optionally checked against a planned date. */
 function byDate(today, due, label, plannedDate) {
   const left = daysBetween(today, due);
-  if (left < 0) return { severity: 'red', message: `${label}: passed ${-left} day(s) ago (${due})`, due };
+  if (left < 0) return { severity: 'red', message: `${label}: passed ${-left} day(s) ago (${due})`, due, label };
   if (plannedDate && plannedDate > due) {
-    return { severity: 'red', message: `${label}: planned date ${plannedDate} is after the limit ${due}`, due };
+    return { severity: 'red', message: `${label}: planned date ${plannedDate} is after the limit ${due}`, due, label };
   }
-  if (left <= CONFIG.amberDays) return { severity: 'amber', message: `${label}: ${left} day(s) left (by ${due})`, due };
-  return { severity: 'info', message: `${label}: by ${due} (${left} days)`, due };
+  if (left <= CONFIG.amberDays) return { severity: 'amber', message: `${label}: ${left} day(s) left (by ${due})`, due, label };
+  return { severity: 'info', message: `${label}: by ${due} (${left} days)`, due, label };
 }
 
 /** "Not before" limits: the earliest date an application may be made. */
@@ -171,7 +173,8 @@ export const RULES = [
     title: 'TB certificate issued within the 6 months before application and not expired',
     source: SRC.TB, effectiveFrom: '2025-07-22',
     check(c, { today }) {
-      if (!c.tbRequired || !c.tbIssued) return null; // a missing certificate is flagged by the document checklist
+      if (!c.tbRequired) return null;
+      if (!c.tbIssued) return amber('TB certificate issue date not recorded: 6-month validity cannot be checked');
       return applyBy(c, today, addMonths(c.tbIssued, 6), 'TB certificate 6-month validity');
     },
   },
@@ -249,6 +252,7 @@ export const RULES = [
     title: 'Unmarried partners: relationship similar to marriage for at least 2 years',
     source: SRC.FM, effectiveFrom: '2024-04-11',
     check(c, { appDate }) {
+      if (!c.relationshipType) return amber('Relationship type not recorded: relationship rules cannot be checked');
       if (c.relationshipType !== 'UNMARRIED') return null;
       if (!c.relationshipStart) return amber('Relationship start date not recorded');
       const twoYears = addMonths(c.relationshipStart, 24);
@@ -260,8 +264,13 @@ export const RULES = [
     title: 'Fiancé(e): marry or form a civil partnership within 6 months of arrival',
     source: SRC.FM, effectiveFrom: '2024-04-11',
     check(c, { today }) {
-      if (c.relationshipType !== 'FIANCE' || !c.arrivalDate) return null;
+      if (c.relationshipType !== 'FIANCE') return null;
       if (c.marriedOn) return info(`Married on ${c.marriedOn}`);
+      if (!c.arrivalDate) {
+        return c.insideUk
+          ? amber('Arrival date not recorded: marriage deadline cannot be calculated')
+          : info('Marriage deadline: 6 months from arrival (not yet arrived)');
+      }
       return byDate(today, addMonths(c.arrivalDate, 6), 'Marriage deadline (6 months from arrival)', c.plannedMarriageDate);
     },
   },
@@ -293,6 +302,7 @@ export const RULES = [
     title: `Funds: unpaid tuition on the CAS + living costs (${money(CONFIG.studentLivingMonthly.LONDON)}/month London, ${money(CONFIG.studentLivingMonthly.OUTSIDE_LONDON)} elsewhere) for up to ${CONFIG.studentMaxLivingMonths} months`,
     source: SRC.STUDENT_MONEY, effectiveFrom: CONFIG.version,
     check(c) {
+      if (c.fundingType === 'LOAN' || c.fundingType === 'MIXED') return null; // see STUDENT_FUNDING_UNVERIFIED
       if (c.fundsHeld == null) return amber('Funds held not recorded');
       const monthly = c.studyInLondon ? CONFIG.studentLivingMonthly.LONDON : CONFIG.studentLivingMonthly.OUTSIDE_LONDON;
       const months = Math.min(c.courseMonths || CONFIG.studentMaxLivingMonths, CONFIG.studentMaxLivingMonths);
@@ -308,6 +318,7 @@ export const RULES = [
     source: SRC.STUDENT_MONEY, effectiveFrom: CONFIG.version,
     check(c) {
       if (!c.bankStatementDate) return null; // flagged by STUDENT_BANK_31_DAYS
+      if (!c.fundsHeldFrom && c.fundingType === 'LOAN') return null; // no bank evidence expected
       if (!c.fundsHeldFrom) return amber('Funds held since date not recorded: 28-day requirement cannot be checked');
       const held = daysBetween(c.fundsHeldFrom, c.bankStatementDate) + 1; // inclusive count
       return held < 28 ? red(`Funds held for ${held} consecutive days; 28 required (from ${addDays(c.bankStatementDate, -27)})`) : null;
@@ -318,8 +329,23 @@ export const RULES = [
     title: 'Financial evidence dated no more than 31 days before application',
     source: SRC.STUDENT_MONEY, effectiveFrom: CONFIG.version,
     check(c, { today }) {
-      if (!c.bankStatementDate) return amber('Bank statement closing date not recorded: 31-day limit cannot be checked');
+      if (!c.bankStatementDate) {
+        return c.fundingType === 'LOAN' ? null : amber('Bank statement closing date not recorded: 31-day limit cannot be checked');
+      }
       return applyBy(c, today, addDays(c.bankStatementDate, 31), 'Bank evidence 31-day limit');
+    },
+  },
+  {
+    // CaseClock has NO verified rules for loan-funded or mixed-funded students yet.
+    // Until authoritative requirements are added, these cases stay amber until a caseworker confirms them.
+    id: 'STUDENT_FUNDING_UNVERIFIED', routes: ['STUDENT'], type: 'Human judgement',
+    title: 'Loan-funded or mixed-funded students: no verified CaseClock rules; caseworker checks the financial requirement',
+    source: SRC.STUDENT_MONEY, effectiveFrom: CONFIG.version,
+    check(c) {
+      if (c.fundingType !== 'LOAN' && c.fundingType !== 'MIXED') return null;
+      return c.fundsCheckedManually
+        ? info('Funding checked manually by a caseworker (no automated rules for this funding type)')
+        : amber(`${c.fundingType === 'LOAN' ? 'Loan' : 'Mixed'} funding: no verified CaseClock rules; a caseworker must check the financial requirement`);
     },
   },
   {
@@ -387,11 +413,20 @@ export function checklist(c) {
 // ---------------------------------------------------------------------------
 const RANK = { red: 2, amber: 1, info: 0 };
 
+/** What kind of finding this is, so legal deadlines are never confused with firm targets. */
+const CATEGORY = {
+  Deadline: 'Legal deadline',
+  'Evidence validity': 'Document validity',
+  'Case management': 'Internal target',
+  Eligibility: 'Eligibility check',
+  'Human judgement': 'Eligibility check',
+};
+
 export function evaluateCase(c, today = todayIso()) {
   const ctx = { today, appDate: c.submittedOn || c.plannedApplicationDate || today };
   const findings = [];
 
-  if (!DOCUMENTS[c.route]) findings.push({ ...red(`Unknown visa route "${c.route}": case cannot be checked`), ruleId: 'ROUTE' });
+  if (!DOCUMENTS[c.route]) findings.push({ ...red(`Unknown visa route "${c.route}": case cannot be checked`), ruleId: 'ROUTE', category: 'Eligibility check' });
   for (const rule of RULES) {
     if (!rule.routes.includes(c.route)) continue;
     let result;
@@ -401,14 +436,15 @@ export function evaluateCase(c, today = todayIso()) {
       // Bad stored data (e.g. an impossible date) fails this rule only, loudly, as red.
       result = red(`Could not check "${rule.title}" (${e.message}): review this case's dates`);
     }
-    for (const f of [].concat(result || [])) findings.push({ ...f, ruleId: rule.id, source: rule.source });
+    for (const f of [].concat(result || [])) findings.push({ ...f, ruleId: rule.id, source: rule.source, category: CATEGORY[rule.type] });
   }
 
   const docs = checklist(c);
   for (const d of docs) {
-    if (d.status === 'missing') {
-      findings.push({ severity: d.critical ? 'red' : 'amber', message: `Missing: ${d.label}`, ruleId: `DOC_${d.id}`, document: true });
-    }
+    const doc = { ruleId: `DOC_${d.id}`, document: true, category: 'Document validity' };
+    if (d.status === 'missing') findings.push({ severity: d.critical ? 'red' : 'amber', message: `Missing: ${d.label}`, ...doc });
+    // Received is NOT verified evidence: a person still has to check it.
+    if (d.status === 'received') findings.push({ severity: 'amber', message: `Received but not yet verified: ${d.label}`, ...doc });
   }
 
   findings.sort((a, b) => RANK[b.severity] - RANK[a.severity]);
@@ -429,4 +465,45 @@ export function evaluateCase(c, today = todayIso()) {
     missingDocuments: docs.filter((d) => d.status === 'missing').map((d) => d.label),
     unverifiedDocuments: docs.filter((d) => d.status === 'received').map((d) => d.label),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Reminders: which deadline reminders are due today and not yet sent.
+// sent = { "<ruleId>:<due>:<window>": "<date sent>" } stored on the case.
+// Each deadline gets at most one reminder per window (30/14/7/3/1 days) and one
+// overdue escalation. A deadline that is no longer found (fixed, submitted,
+// date changed) simply stops producing reminders.
+// ---------------------------------------------------------------------------
+export function remindersDue(ev, today, sent = {}) {
+  const due = [];
+  for (const d of ev.deadlines) {
+    if (d.earliest || d.submitted) continue; // "apply from" dates and submitted applications need no chasing
+    const left = daysBetween(today, d.due);
+    // The smallest window that still contains "left", so a case first seen 10 days out gets the 14-day reminder only.
+    const window = left < 0 ? 'overdue' : CONFIG.reminderDays.filter((n) => left <= n).pop();
+    if (window === undefined) continue;
+    const key = `${d.ruleId}:${d.due}:${window}`;
+    if (!sent[key]) due.push({ key, window, left, due: d.due, label: d.label || d.message, category: d.category, ruleId: d.ruleId });
+  }
+  return due;
+}
+
+/** Drop sent-reminder records for deadlines that no longer exist, so storage stays small. */
+export function pruneSent(ev, sent = {}) {
+  const live = new Set(ev.deadlines.map((d) => `${d.ruleId}:${d.due}:`));
+  return Object.fromEntries(Object.entries(sent).filter(([k]) => [...live].some((p) => k.startsWith(p))));
+}
+
+// ---------------------------------------------------------------------------
+// Rule verification. Fill VERIFIED in only when a qualified adviser has checked
+// a rule against its GOV.UK source: { RULE_ID: 'YYYY-MM-DD' }. Nothing is
+// verified yet, so every legal rule is honestly shown as "Unverified".
+// ---------------------------------------------------------------------------
+export const VERIFIED = {};
+
+export function ruleStatus(rule, today = todayIso(), verified = VERIFIED) {
+  if (!rule.source) return { status: 'Firm policy', lastVerified: null };
+  const on = verified[rule.id];
+  if (!on) return { status: 'Unverified', lastVerified: null };
+  return { status: daysBetween(on, today) > CONFIG.ruleReviewDays ? 'Outdated' : 'Verified', lastVerified: on };
 }

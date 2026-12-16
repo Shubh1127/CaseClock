@@ -2,13 +2,13 @@
  * CaseClock backend: every Forge function in the manifest points at an export here.
  *
  *  - resolver           : backend for the case panel and the Command Centre page
- *  - sweep              : daily scheduled check that comments on cases whose risk changed
+ *  - sweep              : daily scheduled check: deadline reminders, overdue escalation, risk-change comments
  *  - listAtRiskCases    : Rovo / MCP action
  *  - getCaseStatus      : Rovo / MCP action
  *  - logClientChaser    : Rovo / MCP action (writes a comment, starts the reply clock)
  */
 import Resolver from '@forge/resolver';
-import { CONFIG, DOCUMENTS, ROUTES, RULES, evaluateCase, todayIso } from './rules.js';
+import { CONFIG, DOCUMENTS, ROUTES, RULES, evaluateCase, pruneSent, remindersDue, ruleStatus, todayIso } from './rules.js';
 import { demoCases } from './demo.js';
 import {
   addComment, canEdit, createIssues, ensureDemoProject, getCase, getSetting,
@@ -44,13 +44,17 @@ function sanitizeCase(data) {
   return clean;
 }
 
-/** All cases this user may see, evaluated and sorted most urgent first. */
+/**
+ * Active cases this user may see, evaluated and sorted most urgent first.
+ * Returns { rows, closed }: closed = cases whose Jira issue is Done (not monitored, not counted).
+ */
 async function buildCaseRows(accountId) {
   const today = todayIso();
   const cases = await listCases();
   const issues = await issuesById(cases.map((c) => c.issueId), accountId);
-  return cases
-    .filter((c) => issues[c.issueId]) // hides deleted issues and issues the user cannot see
+  const visible = cases.filter((c) => issues[c.issueId]); // hides deleted issues and issues the user cannot see
+  const rows = visible
+    .filter((c) => !issues[c.issueId].done)
     .map((c) => {
       const ev = evaluateCase(c, today);
       return {
@@ -62,7 +66,7 @@ async function buildCaseRows(accountId) {
         score: ev.score,
         nextDeadline: ev.nextDeadline,
         dueIn7Days: ev.deadlines.filter((d) => !d.earliest && d.due >= today && d.due <= addDaysIso(today, 7)),
-        problems: ev.findings.filter((f) => f.severity !== 'info').map((f) => ({ severity: f.severity, message: f.message })),
+        problems: ev.findings.filter((f) => f.severity !== 'info').map((f) => ({ severity: f.severity, message: f.message, category: f.category })),
         missingDocuments: ev.missingDocuments,
         unverifiedDocuments: ev.unverifiedDocuments,
         awaitingClientDays: c.awaitingClientSince ? daysSince(c.awaitingClientSince, today) : null,
@@ -73,6 +77,7 @@ async function buildCaseRows(accountId) {
     .sort((a, b) => RISK_RANK[a.risk] - RISK_RANK[b.risk]
       || b.score - a.score
       || (a.nextDeadline?.due || '9999').localeCompare(b.nextDeadline?.due || '9999'));
+  return { rows, closed: visible.length - rows.length };
 }
 
 const RISK_RANK = { red: 0, amber: 1, green: 2 };
@@ -80,29 +85,68 @@ const RISK_RANK = { red: 0, amber: 1, green: 2 };
 const addDaysIso = (s, n) => new Date(Date.parse(`${s}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const daysSince = (s, today) => Math.round((Date.parse(today) - Date.parse(s)) / 86400000);
 
-/** The daily check. Comments only when a case's risk level changes, so nobody gets spammed. */
-async function runSweep() {
+/** One bullet line of a reminder comment: reason, deadline, days left and what kind of deadline it is. */
+const reminderLine = (r) => (r.window === 'overdue'
+  ? `🚨 OVERDUE by ${-r.left} day(s): ${r.label}, deadline ${r.due} (${r.category})`
+  : `⏰ ${r.left === 0 ? 'Due today' : `${r.left} day(s) left`}: ${r.label}, deadline ${r.due} (${r.category})`);
+
+const RISK_LABEL = { red: '🔴 RED', amber: '🟠 AMBER', green: '🟢 GREEN' };
+
+/**
+ * The daily check, for every active case:
+ *  - deadline reminders at 30/14/7/3/1 days, and one escalation when a deadline is overdue
+ *  - a note when the risk level changes
+ * All of it goes into ONE comment per case that @mentions the assigned caseworker.
+ * Sent reminders are remembered on the case (lastReminders), so re-running the sweep the
+ * same day, or the next day, never repeats a reminder. Closed (Done) and deleted issues are skipped.
+ * Each run's totals are stored (last 30 runs) for auditing.
+ */
+async function runSweep(trigger = 'scheduled') {
+  const started = Date.now();
   const today = todayIso();
   const cases = await listCases();
-  let commented = 0;
+  const issues = await issuesById(cases.map((c) => c.issueId), null); // null = the system, sees every case
+  const run = { at: new Date().toISOString(), trigger, checked: 0, closed: 0, notFound: 0, comments: 0, reminders: 0, escalations: 0, failures: [] };
+
   for (const c of cases) {
+    const issue = issues[c.issueId];
+    if (!issue) { run.notFound++; continue; } // deleted, or no longer visible to the app
+    if (issue.done) { run.closed++; continue; } // closed cases are not monitored
     try {
+      run.checked++;
       const ev = evaluateCase(c, today);
-      if (ev.risk === c.lastRisk) continue;
-      if (ev.risk !== 'green' || c.lastRisk) {
-        const label = { red: '🔴 RED', amber: '🟠 AMBER', green: '🟢 GREEN' }[ev.risk];
-        const lines = ev.findings.filter((f) => f.severity !== 'info').slice(0, 8).map((f) => f.message);
-        await addComment(c.issueId, `CaseClock daily check (${today}): case is now ${label}`, lines);
-        commented++;
+      const due = remindersDue(ev, today, c.lastReminders);
+      const overdue = due.filter((r) => r.window === 'overdue');
+      const riskChanged = ev.risk !== c.lastRisk && (ev.risk !== 'green' || c.lastRisk);
+
+      const lines = due.map(reminderLine);
+      if (overdue.length && !issue.assignee) lines.push('No caseworker is assigned to this case: please assign an owner now.');
+      if (riskChanged) lines.push(...ev.findings.filter((f) => f.severity !== 'info').slice(0, 8).map((f) => f.message));
+      if (lines.length) {
+        const heading = `CaseClock daily check ${today} · ${issue.key}`
+          + (riskChanged ? `: case is now ${RISK_LABEL[ev.risk]}` : '')
+          + (overdue.length ? ' · ESCALATION: deadline overdue' : '');
+        await addComment(c.issueId, heading, lines, issue.assignee);
+        run.comments++;
+        run.reminders += due.length - overdue.length;
+        run.escalations += overdue.length;
       }
+
+      const lastReminders = { ...pruneSent(ev, c.lastReminders), ...Object.fromEntries(due.map((r) => [r.key, today])) };
       const { issueId, ...data } = c;
-      await saveCase(issueId, { ...data, lastRisk: ev.risk, lastCheckedOn: today });
+      await saveCase(issueId, { ...data, lastRisk: ev.risk, lastCheckedOn: today, lastReminders });
     } catch (e) {
-      // One broken case (e.g. deleted issue) must not stop the sweep for everyone else.
+      // One broken case must not stop the sweep for everyone else.
+      run.failures.push(c.issueId);
       console.error(`Sweep failed for issue ${c.issueId}: ${e.message}`);
     }
   }
-  return { checked: cases.length, commented };
+
+  run.failures = run.failures.slice(0, 20);
+  run.ms = Date.now() - started;
+  // ponytail: read-modify-write of one key; two sweeps finishing at the same moment could drop one log entry
+  await setSetting('runs', [run, ...((await getSetting('runs')) || [])].slice(0, 30));
+  return run;
 }
 
 // ---------------------------------------------------------------------------
@@ -127,14 +171,17 @@ resolver.define('saveCase', async ({ payload, context }) => {
   if (!(await canEdit(context.accountId, issueId))) throw new Error('You do not have permission to edit this case');
   const existing = (await getCase(issueId)) || {};
   const clean = sanitizeCase(payload.data);
-  await saveCase(issueId, { ...clean, lastRisk: existing.lastRisk, lastCheckedOn: existing.lastCheckedOn });
+  const system = Object.fromEntries(Object.entries(existing).filter(([k]) => k.startsWith('last'))); // set by the sweep, never by the form
+  await saveCase(issueId, { ...clean, ...system });
   return { case: clean, evaluation: evaluateCase(clean) };
 });
 
 resolver.define('getDashboard', async ({ context }) => {
-  const rows = await buildCaseRows(context.accountId);
+  const { rows, closed } = await buildCaseRows(context.accountId);
   return {
     rows,
+    closed,
+    lastRun: ((await getSetting('runs')) || [])[0] || null,
     demoLoaded: !!(await getSetting('demo')),
     totals: {
       cases: rows.length,
@@ -151,7 +198,7 @@ resolver.define('getDashboard', async ({ context }) => {
 resolver.define('getRules', () => ({
   config: CONFIG,
   routes: ROUTES,
-  rules: RULES.map(({ check, ...meta }) => meta),
+  rules: RULES.map(({ check, ...meta }) => ({ ...meta, ...ruleStatus(meta) })),
 }));
 
 resolver.define('seedDemo', async ({ context }) => {
@@ -165,14 +212,14 @@ resolver.define('seedDemo', async ({ context }) => {
   for (let i = 0; i < created.length; i++) await saveCase(created[i].id, demos[i].case);
   const info = { projectKey, created: created.length, on: today };
   await setSetting('demo', info);
-  await runSweep(); // first check comments on the red/amber demo cases straight away
+  await runSweep('demo'); // first check comments on the red/amber demo cases straight away
   return info;
 });
 
 resolver.define('runSweepNow', async ({ context }) => {
   // Same pattern as seedDemo: the sweep writes comments as the app on every case, so admins only.
   if (!(await isJiraAdmin(context.accountId))) throw new Error('Only a Jira administrator can run the daily check');
-  return runSweep();
+  return runSweep('manual');
 });
 
 export const handler = resolver.getDefinitions();
@@ -203,7 +250,7 @@ export async function listAtRiskCases(payload, context) {
   const accountId = callerAccountId(payload, context);
   const minRisk = String(payload?.minRisk || 'amber').toLowerCase();
   const allowed = minRisk === 'red' ? ['red'] : minRisk === 'green' ? ['red', 'amber', 'green'] : ['red', 'amber'];
-  const rows = (await buildCaseRows(accountId)).filter((r) => allowed.includes(r.risk));
+  const rows = (await buildCaseRows(accountId)).rows.filter((r) => allowed.includes(r.risk));
   return {
     today: todayIso(),
     count: rows.length,
@@ -213,7 +260,7 @@ export async function listAtRiskCases(payload, context) {
       route: r.routeName,
       risk: r.risk.toUpperCase(),
       nextDeadline: r.nextDeadline ? `${r.nextDeadline.message}` : null,
-      problems: r.problems.map((p) => `[${p.severity.toUpperCase()}] ${p.message}`),
+      problems: r.problems.map((p) => `[${p.severity.toUpperCase()}] ${p.message} (${p.category})`),
       caseworker: r.assignee?.name || 'Unassigned',
     })),
   };
@@ -229,7 +276,7 @@ export async function getCaseStatus(payload, context) {
     client: issue.summary,
     route: ROUTES[data.route],
     risk: ev.risk.toUpperCase(),
-    problems: ev.findings.filter((f) => f.severity !== 'info').map((f) => `[${f.severity.toUpperCase()}] ${f.message}`),
+    problems: ev.findings.filter((f) => f.severity !== 'info').map((f) => `[${f.severity.toUpperCase()}] ${f.message} (${f.category})`),
     deadlines: ev.deadlines.map((d) => d.message),
     missingDocuments: ev.missingDocuments,
     awaitingVerification: ev.unverifiedDocuments,
