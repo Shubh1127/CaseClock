@@ -247,7 +247,7 @@ const App = () => {
       <Text size="small">* Critical: missing makes the case red. "Received" means staff still need to check it.</Text>
 
       {view.canEdit && <Button onClick={() => setDraft({ ...c })}>Edit case details</Button>}
-      <Text size="small">Deadline rules are a maintained dataset with GOV.UK sources (see Command Centre → Rules). Not legal advice: caseworkers confirm judgement items.</Text>
+      <Text size="small">Deadline rules are based on GOV.UK sources and have not yet been independently verified (see Command Centre → Rules). Not legal advice: caseworkers confirm judgement items.</Text>
 
       {draft && <EditModal draft={draft} setDraft={setDraft} save={save} saving={saving} error={error} routes={view.routes} />}
     </Stack>
