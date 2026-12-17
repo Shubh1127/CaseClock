@@ -11,7 +11,7 @@ import Resolver from '@forge/resolver';
 import { CONFIG, DOCUMENTS, ROUTES, RULES, evaluateCase, pruneSent, remindersDue, ruleStatus, todayIso } from './rules.js';
 import { demoCases } from './demo.js';
 import {
-  addComment, canEdit, createIssues, ensureDemoProject, getCase, getSetting,
+  addComment, canEdit, canView, createIssues, ensureDemoProject, getCase, getSetting,
   isJiraAdmin, issueByKey, issuesById, listCases, saveCase, setSetting,
 } from './jira.js';
 
@@ -33,7 +33,7 @@ function sanitizeCase(data) {
     if (v === null || v === '' || v === undefined) continue;
     if (typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) clean[k] = v;
     else if (typeof v === 'string' && ISO_DATE.test(v)) {
-      if (!isRealDate(v)) throw new Error(`${k}: ${v} is not a real date`);
+      if (!isRealDate(v)) throw new Error(`${k} is not a real date`); // no value: errors land in Forge logs, keep PII out
       clean[k] = v;
     } else if (typeof v === 'string' && /^[A-Z_]{1,20}$/.test(v)) clean[k] = v;
   }
@@ -156,6 +156,8 @@ const resolver = new Resolver();
 
 resolver.define('getCaseView', async ({ context }) => {
   const issueId = context.extension.issue.id;
+  // asApp storage is readable for any issue ID, so check the caller may browse this issue first
+  if (!(await canView(context.accountId, issueId))) throw new Error('You do not have permission to view this case');
   const data = await getCase(issueId);
   return {
     routes: ROUTES,

@@ -42,7 +42,7 @@ mock.module('./jira.js', {
     getSetting: async (k) => settings[k] ?? null,
     setSetting: async (k, v) => { settings[k] = v; },
     addComment: async (issueId, heading, lines, mention) => { comments.push({ issueId, heading, lines, mention }); },
-    canEdit: async () => true, createIssues: async () => [], ensureDemoProject: async () => 'T', issueByKey: async () => ({}),
+    canEdit: async () => true, canView: async (accountId) => accountId !== 'outsider', createIssues: async () => [], ensureDemoProject: async () => 'T', issueByKey: async () => ({}),
   },
 });
 const { listAtRiskCases } = await import('./index.js');
@@ -103,7 +103,7 @@ assert.equal(dash.lastRun.at, settings.runs[0].at);
 assert.equal(dash.rows.find((r) => r.issueId === '1').risk, 'red');
 assert.ok(!(await listAtRiskCases({ minRisk: 'green' }, { principal: { accountId: 'admin' } })).cases.some((c) => c.issueKey === 'T-3'));
 // ...and impossible dates are rejected on save instead of being stored.
-await assert.rejects(defs.saveCase({ payload: { data: { route: 'STUDENT', courseStart: '2027-02-30' } }, context: { accountId: 'admin', extension: { issue: { id: '2' } } } }), /not a real date/);
+await assert.rejects(defs.saveCase({ payload: { data: { route: 'STUDENT', courseStart: '2027-02-30' } }, context: { accountId: 'admin', extension: { issue: { id: '2' } } } }), (e) => /courseStart is not a real date/.test(e.message) && !e.message.includes('2027-02-30')); // value kept out of logs
 assert.ok((await defs.saveCase({ payload: { data: { route: 'STUDENT', courseStart: '2028-02-29' } }, context: { accountId: 'admin', extension: { issue: { id: '2' } } } })).case.courseStart, 'leap day is a real date');
 
 // Rules tab: every rule has a verification status.
@@ -111,5 +111,9 @@ assert.ok((await defs.getRules()).rules.every((r) => ['Verified', 'Unverified', 
 
 // Fix 4: MIT licence at the repo root.
 assert.match(readFileSync(new URL('../LICENSE', import.meta.url), 'utf8'), /^MIT License[\s\S]*Permission is hereby granted/);
+
+// The case panel refuses users who cannot browse the issue (storage is app-wide, so the check must be explicit).
+await assert.rejects(defs.getCaseView({ context: { accountId: 'outsider', extension: { issue: { id: '2' } } } }), /permission to view/);
+assert.ok(await defs.getCaseView({ context: { accountId: 'admin', extension: { issue: { id: '2' } } } }));
 
 console.log('backend: all checks passed');

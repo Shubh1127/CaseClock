@@ -43,6 +43,21 @@ async function jira(path, options = {}) {
 }
 
 /**
+ * Ask Jira's permission API. The route is written inline (not via jira()) on purpose:
+ * Atlassian's FSRT security scanner only recognises an authorization check when the
+ * permissions URL is visible at the requestJira call site.
+ */
+async function checkPermissions(body) {
+  const res = await api.asApp().requestJira(route`/rest/api/3/permissions/check`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`Jira ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+/**
  * Which of these issues does the user hold `permission` on?
  * Uses Jira's bulk permission check, so Jira (not this app) decides.
  * Returns a Set of issue IDs (as strings).
@@ -51,10 +66,7 @@ export async function permittedIssueIds(accountId, issueIds, permission = 'BROWS
   if (!accountId || !issueIds.length) return new Set();
   const allowed = new Set();
   for (let i = 0; i < issueIds.length; i += 100) {
-    const data = await jira(route`/rest/api/3/permissions/check`, {
-      method: 'POST',
-      body: JSON.stringify({ accountId, projectPermissions: [{ permissions: [permission], issues: issueIds.slice(i, i + 100).map(Number) }] }),
-    });
+    const data = await checkPermissions({ accountId, projectPermissions: [{ permissions: [permission], issues: issueIds.slice(i, i + 100).map(Number) }] });
     for (const p of data.projectPermissions || []) for (const id of p.issues || []) allowed.add(String(id));
   }
   return allowed;
@@ -65,10 +77,7 @@ export const canEdit = async (accountId, issueId) => (await permittedIssueIds(ac
 
 /** Is the user a Jira administrator? (Required to create the demo project.) */
 export async function isJiraAdmin(accountId) {
-  const data = await jira(route`/rest/api/3/permissions/check`, {
-    method: 'POST',
-    body: JSON.stringify({ accountId, globalPermissions: ['ADMINISTER'] }),
-  });
+  const data = await checkPermissions({ accountId, globalPermissions: ['ADMINISTER'] });
   return (data.globalPermissions || []).includes('ADMINISTER');
 }
 
@@ -114,11 +123,17 @@ const caseIssue = (issue) => ({
   done: issue.fields.status?.statusCategory?.key === 'done',
 });
 
-/** Resolve an issue key (e.g. "CCDEMO-3") to its ID. Throws unless the user can see it. */
+/**
+ * Resolve an issue key (e.g. "CCDEMO-3") to a CaseClock case the user can see.
+ * Searches only CaseClock cases, through issuesById, which checks the user's permission
+ * BEFORE any issue data is read. Throws if the issue is not a case or the user cannot see it.
+ * ponytail: loads every case to find one key; fine for a firm's caseload, index keys if it grows
+ */
 export async function issueByKey(issueKey, accountId) {
-  const issue = await jira(route`/rest/api/3/issue/${issueKey}?fields=summary`);
-  if (!(await canView(accountId, issue.id))) throw new Error(`Issue ${issueKey} not found`);
-  return { id: issue.id, key: issue.key, summary: issue.fields.summary };
+  const issues = await issuesById((await listCases()).map((c) => c.issueId), accountId);
+  const hit = Object.entries(issues).find(([, i]) => i.key === issueKey);
+  if (!hit) throw new Error(`Issue ${issueKey} not found, or it is not a CaseClock case you can see`);
+  return { id: hit[0], key: hit[1].key, summary: hit[1].summary };
 }
 
 /**
