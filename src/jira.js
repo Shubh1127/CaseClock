@@ -90,17 +90,29 @@ export async function issuesById(ids, accountId) {
       method: 'POST',
       body: JSON.stringify({ jql: `id in (${chunk.map(Number).join(',')})`, fields: ['summary', 'assignee', 'status'], maxResults: 100 }),
     });
-    for (const issue of data.issues || []) {
-      out[issue.id] = {
-        key: issue.key,
-        summary: issue.fields.summary,
-        assignee: issue.fields.assignee ? { accountId: issue.fields.assignee.accountId, name: issue.fields.assignee.displayName } : null,
-        done: issue.fields.status?.statusCategory?.key === 'done',
-      };
+    for (const issue of data.issues || []) out[issue.id] = caseIssue(issue);
+  }
+  // Jira search is eventually consistent: issues created a few seconds ago (e.g. by "Load demo cases")
+  // can be missing from search results. Look those up directly; a 404 means the issue was deleted.
+  // ponytail: one request per missing issue; fine because misses are rare (new or deleted issues only)
+  for (const id of wanted.filter((id) => !out[id])) {
+    try {
+      const issue = await jira(route`/rest/api/3/issue/${id}?fields=summary,assignee,status`);
+      out[issue.id] = caseIssue(issue);
+    } catch (e) {
+      if (!/^Jira 404/.test(e.message)) throw e;
     }
   }
   return out;
 }
+
+/** The few issue fields CaseClock needs. */
+const caseIssue = (issue) => ({
+  key: issue.key,
+  summary: issue.fields.summary,
+  assignee: issue.fields.assignee ? { accountId: issue.fields.assignee.accountId, name: issue.fields.assignee.displayName } : null,
+  done: issue.fields.status?.statusCategory?.key === 'done',
+});
 
 /** Resolve an issue key (e.g. "CCDEMO-3") to its ID. Throws unless the user can see it. */
 export async function issueByKey(issueKey, accountId) {

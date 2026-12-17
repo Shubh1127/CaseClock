@@ -8,6 +8,6 @@
     "react": "^18.2.0"
   },
   "scripts": {
-    "test": "node --no-warnings src/rules.test.mjs && node --no-warnings --experimental-test-module-mocks src/index.test.mjs"
+    "test": "node --no-warnings src/rules.test.mjs && node --no-warnings --experimental-test-module-mocks src/index.test.mjs && node --no-warnings --experimental-test-module-mocks src/jira.test.mjs"
   }
 }

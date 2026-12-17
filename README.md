@@ -21,7 +21,9 @@ Runs on Atlassian: no external servers, and all data stays in your site. See [PR
 
 ## Try it in 2 minutes (for judges)
 
-1. Install CaseClock from the installation link on the Devpost page and allow access.
+1. **[Install CaseClock (installation link)](https://developer.atlassian.com/console/install/dbe00ed4-24bb-46ae-a708-a50deb9052af?signature=AYABeMewo%2Foq1xSYA7qpLPV0nGIAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBcxyQXB9AbrA3%2B2uvgG1qfQAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDIaxNcQ7lENBqW5guwIBEIA7hqq9yxS6Tdz9CHWFi2ZL51jXZZCA1lVoukinRWpnRykKJUksh8vfqD8JxNOdr2fIlWv47%2FTvxTLKZa0AB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgEfMTVQJVqFwrLSsv8%2FxXMPAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMDLr5kpt5Azaue0VGAgEQgDtAuNQV8zp2Dqk5uzp9qKOsCeOam3IWVM1ak56xS94MiDK8WZzH8%2BfJvc3V5%2FBrvKnsao4zsGM4fmnmPgAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAQOu%2BIFu1LXoofAEOz%2BJsaYAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAy8GmaEivQoInIj2U8CARCAOzPnwaFDchlCHTVJeYoUOcKWmEx%2BoSOojsnNdVjLWS8gbnBVwO06Dfhj1WUSlF6ARgyxuriBhE9G288GAgAAAAAMAAAQAAAAAAAAAAAAAAAAAEY2THaCnK3lAzfhM8WBhN%2F%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJDgggUzkg%2BsFuzcuJ0GIRCoJhMy2Yujm9qJvk%2B2vGK3udy50sviBSgf7cBgp5dqnkCIDWUhhULySJcIdqZSzr7T6I%3D&product=jira)**, choose your Jira site and allow access.
+
+   This is the judge build: the same code as this repository, registered under its own app ID (`dbe00ed4-…`). Atlassian does not allow installation links for an app that has been submitted to the Marketplace, so the Marketplace listing uses a separate app ID (`7dc49bcf-…`).
 2. In Jira, open **Apps → CaseClock Command Centre**.
 3. Click **Load demo cases** (needs a Jira admin). This creates a project, **CCDEMO**, with 7 fictional cases covering every route and risk level.
 4. Open a case, for example **CCDEMO-2**. Under the issue title, click the **Apps icon (⬡)** and choose **CaseClock** to open the panel. Change a document to *Verified*, or edit a date, and watch the risk update.
@@ -41,7 +43,7 @@ Open Rovo chat, then agent selector → **Browse agents** → find **Case Clerk*
 A site admin enables it first: **admin.atlassian.com → Apps → Sites → your site → Connected apps → CaseClock → Tools → Enable tools**. Then, for example in Claude Code:
 
 ```bash
-claude mcp add --transport http caseclock https://mcp.atlassian.com/forge/7dc49bcf-737e-4e73-b6af-5eaea6cfe574
+claude mcp add --transport http caseclock https://mcp.atlassian.com/forge/dbe00ed4-24bb-46ae-a708-a50deb9052af
 ```
 
 Run `/mcp` to sign in, then ask "Which immigration cases are at risk?". The tools are `list-at-risk-cases`, `get-case-status` and `log-client-chaser`. Every call checks the signed-in user's Jira permissions.
